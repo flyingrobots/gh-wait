@@ -6,5 +6,5 @@
     "allowImportingTsExtensions":true,"skipLibCheck":true,
     "noImplicitOverride":true,"resolveJsonModule":true,"types":["bun"]
   },
-  "include":["src","tests"]
+  "include":["src","tests","experiments"]
 }

@@ -1,5 +1,11 @@
 import { it, expect } from "bun:test";
-import { readFileSync, mkdtempSync, rmSync, readdirSync } from "node:fs";
+import {
+  appendFileSync,
+  readFileSync,
+  mkdtempSync,
+  rmSync,
+  readdirSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -30,6 +36,17 @@ it("recovers a missed review from history after suspension while CI advances", a
     );
     expect(rerun.exitCode).toBe(0);
     expect(readFileSync(join(root, "Recovery.md"), "utf8")).toBe(report);
+    const dir = join(root, "review", "history");
+    const file = join(dir, readdirSync(dir)[0] ?? "");
+    appendFileSync(file, readFileSync(file));
+    const duplicate = Bun.spawnSync(
+      [process.execPath, resolve("experiments/replay.ts"), root],
+      { timeout: 4000 },
+    );
+    expect(duplicate.exitCode).not.toBe(0);
+    expect(duplicate.stderr.toString()).toContain(
+      "Incomplete or mixed history",
+    );
   } finally {
     rmSync(root, { recursive: true });
   }

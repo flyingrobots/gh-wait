@@ -48,6 +48,8 @@ if (process.argv[2] === "event") {
     state: "OPEN",
     commits: { nodes: [{ commit }] },
   };
+  if (again && scenario === "missed")
+    writeFileSync("review.json", JSON.stringify(pullRequest), { flag: "wx" });
   console.log(JSON.stringify([{ data: { repository: { pullRequest } } }]));
   writeFileSync("observed", "yes");
 } else process.exit(1);

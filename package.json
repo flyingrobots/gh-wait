@@ -1,0 +1,25 @@
+{
+  "name": "gh-wait",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "bin": {
+    "gh-wait": "./src/main.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "check": "tsc --noEmit",
+    "format": "prettier --write src tests schemas",
+    "lint": "prettier --check src tests schemas"
+  },
+  "dependencies": {
+    "parley-vous": "file:../parley-vous/packages/parley-vous",
+    "zod": "4"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "typescript": "^5.9.3",
+    "prettier": "^3.6.2"
+  }
+}

@@ -1,0 +1,37 @@
+#!/usr/bin/env bun
+import { existsSync, writeFileSync, watch } from "node:fs";
+if (process.argv[2] === "event") {
+  console.error("Listening for events.");
+  setInterval(() => {}, 1000);
+  if (process.env.SCENARIO === "change") {
+    const watcher = watch(".", notify);
+    let sent = false;
+    function notify() {
+      if (!sent && existsSync("observed")) {
+        sent = true;
+        watcher.close();
+        console.log(
+          JSON.stringify({
+            type: "com.github.pull_request.check_suite.status.changed.v1",
+          }),
+        );
+      }
+    }
+    notify();
+  }
+} else if (process.argv[2] === "api") {
+  const state = existsSync("observed") ? "SUCCESS" : "PENDING";
+  const oid = "a".repeat(40);
+  const contexts = {
+    totalCount: 1,
+    nodes: [{ __typename: "StatusContext", state }],
+  };
+  const commit = { oid, statusCheckRollup: { contexts } };
+  const pullRequest = {
+    headRefOid: oid,
+    state: "OPEN",
+    commits: { nodes: [{ commit }] },
+  };
+  console.log(JSON.stringify([{ data: { repository: { pullRequest } } }]));
+  writeFileSync("observed", "yes");
+} else process.exit(1);

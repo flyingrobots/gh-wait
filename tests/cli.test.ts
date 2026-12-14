@@ -1,0 +1,94 @@
+import { it, expect } from "bun:test";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve, join } from "node:path";
+import { SCHEMAS, checkRecord } from "parley-vous/write";
+import schema from "../schemas/wait.json";
+import { z } from "zod";
+const sha = "a".repeat(40);
+const url = "https://github.com/flyingrobots/bijou/pull/1238";
+const exe = resolve("src/main.ts");
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "gh-wait-"));
+  const history = join(dir, "history");
+  return {
+    dir,
+    history,
+    run: (args: string[], scenario: string) =>
+      Bun.spawnSync([process.execPath, exe, ...args], {
+        cwd: dir,
+        timeout: 6000,
+        env: {
+          PATH: resolve("tests/fixtures") + ":" + process.env.PATH,
+          HOME: dir,
+          PARLEY_VOUS_HISTORY: history,
+          SCENARIO: scenario,
+        },
+      }),
+  };
+}
+function lines(text: string) {
+  return text
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const r = z
+        .object({ _schema: z.object({ id: z.string(), version: z.string() }) })
+        .passthrough()
+        .parse(JSON.parse(line));
+      const def =
+        r._schema.id === "gh-wait.snapshot"
+          ? schema
+          : SCHEMAS.find((s) => s.id === r._schema.id)?.schema;
+      expect(def).toBeDefined();
+      expect(checkRecord(r, def)).toMatchObject({ ok: true });
+      return r;
+    });
+}
+it("observes a pending check and wakes on a suite event, leaving a real stream and receipt", () => {
+  const f = fixture();
+  try {
+    const p = f.run(["checks", url, "--head", sha, "--timeout", "4"], "change");
+    expect(p.exitCode).toBe(0);
+    const records = lines(p.stdout.toString());
+    expect(records.map((r) => r.outcome).filter(Boolean)).toEqual([
+      "waiting",
+      "passed",
+    ]);
+    expect(records.at(-1)?.status).toBe(0);
+    const receipt = lines(
+      readFileSync(z.string().parse(records.at(-1)?.receipt), "utf8"),
+    );
+    const history = readdirSync(f.history)
+      .sort()
+      .flatMap((file) => lines(readFileSync(join(f.history, file), "utf8")));
+    expect(history.map((r) => r.seq)).toEqual(receipt.map((r) => r.seq));
+  } finally {
+    rmSync(f.dir, { recursive: true });
+  }
+}, 10000);
+it("times out without polling while idle", () => {
+  const f = fixture();
+  try {
+    const p = f.run(["checks", url, "--head", sha, "--timeout", "1"], "idle");
+    expect(p.exitCode).toBe(8);
+    expect(
+      lines(p.stdout.toString())
+        .map((r) => r.outcome)
+        .filter(Boolean),
+    ).toEqual(["waiting", "timeout"]);
+  } finally {
+    rmSync(f.dir, { recursive: true });
+  }
+}, 10000);
+it("reports invalid arguments using the protocol", () => {
+  const f = fixture();
+  try {
+    const p = f.run(["checks", "bad"], "invalid");
+    expect(p.exitCode).toBe(3);
+    expect(lines(p.stderr.toString())[0]?.event).toBe("startup.failed");
+  } finally {
+    rmSync(f.dir, { recursive: true });
+  }
+});

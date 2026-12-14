@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "event",
+    "t",
+    "seq",
+    "run",
+    "_schema",
+    "outcome",
+    "pr",
+    "head",
+    "trigger",
+    "count",
+    "pending"
+  ],
+  "properties": {
+    "_schema": {
+      "type": "object",
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "const": "gh-wait.snapshot" },
+        "version": { "const": "1.0.0" }
+      }
+    },
+    "event": { "const": "result" },
+    "t": { "type": "integer" },
+    "seq": { "type": "integer" },
+    "run": { "type": "string" },
+    "outcome": {
+      "enum": [
+        "waiting",
+        "passed",
+        "failed",
+        "no_success",
+        "reviewed",
+        "superseded",
+        "closed",
+        "timeout",
+        "unavailable",
+        "disconnected",
+        "interrupted"
+      ]
+    },
+    "pr": { "type": "string" },
+    "head": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+    "actual": { "type": "string" },
+    "trigger": { "enum": ["attach", "event", "stop"] },
+    "count": { "type": "integer", "minimum": 0 },
+    "pending": { "type": "integer", "minimum": 0 }
+  }
+}

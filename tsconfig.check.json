@@ -1,0 +1,4 @@
+{
+ "extends":"./tsconfig.json",
+ "compilerOptions":{"paths":{"parley-vous/write":["./.types/write/index.d.ts"]}}
+}

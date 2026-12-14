@@ -103,3 +103,39 @@ it("does not report a disconnected stream as success", async () => {
     ),
   ).toBe("disconnected");
 });
+it("combines pages and rejects count drift instead of claiming a partial pass", () => {
+  function page(totalCount: number, state: string) {
+    return {
+      data: {
+        repository: {
+          pullRequest: {
+            state: "OPEN",
+            headRefOid: head,
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    oid: head,
+                    statusCheckRollup: {
+                      contexts: {
+                        totalCount,
+                        nodes: [{ __typename: "StatusContext", state }],
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+  }
+  const first = page(2, "SUCCESS");
+  expect(decode(checks, [first, page(2, "EXPECTED")]).checks).toEqual([
+    "SUCCESS",
+    "PENDING",
+  ]);
+  expect(() => decode(checks, [first])).toThrow();
+  expect(() => decode(checks, [first, page(3, "SUCCESS")])).toThrow();
+});

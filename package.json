@@ -9,11 +9,14 @@
   },
   "scripts": {
     "test": "bun test",
-    "check": "tsc --noEmit",
+    "check": "tsc -p tsconfig.writer.json && tsc -p tsconfig.check.json",
     "format": "prettier --write src tests schemas",
     "lint": "prettier --check src tests schemas"
   },
   "dependencies": {
+    "@flyingrobots/bijou": "7.2.0",
+    "@flyingrobots/bijou-node": "7.2.0",
+    "@flyingrobots/bijou-tui": "7.2.0",
     "parley-vous": "file:../parley-vous/packages/parley-vous",
     "zod": "4"
   },

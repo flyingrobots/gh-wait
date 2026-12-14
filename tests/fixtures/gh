@@ -33,7 +33,18 @@ if (process.argv[2] === "event") {
   const commit = { oid, statusCheckRollup: { contexts } };
   const pullRequest = {
     headRefOid: again && scenario === "moved" ? "b".repeat(40) : oid,
-    reviews: { totalCount: Number(again), nodes: again ? [{ author: { login: "reviewer" }, commit: { oid }, state: "CHANGES_REQUESTED" }] : [] },
+    reviews: {
+      totalCount: Number(again),
+      nodes: again
+        ? [
+            {
+              author: { login: "reviewer" },
+              commit: { oid },
+              state: "CHANGES_REQUESTED",
+            },
+          ]
+        : [],
+    },
     state: "OPEN",
     commits: { nodes: [{ commit }] },
   };

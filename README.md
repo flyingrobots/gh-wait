@@ -34,7 +34,7 @@ _Listing 2. All 33 reported checks had finished and at least one succeeded._
 
 For a review, run `bun src/main.ts review "$pr" --head "$head" --by LOGIN` with the reviewer's GitHub login. A submitted comment, approval or request for changes on this commit satisfies the wait. Check the decision separately before merging.
 
-The waiter reads GitHub on listener attachment and relevant events. It depends on event delivery. A missed transition can leave the wait pending until timeout. A passing result covers the checks reported at observation time. Skipped and neutral results alone cannot pass. Later checks and branch protection require separate verification.
+The waiter reads GitHub on listener attachment and relevant events. It depends on event delivery. A local clock check runs once a second. A gap of five seconds or more restarts the subscription if time remains. At timeout or disconnection the waiter makes one final read of the pinned revision, which can take up to 30 additional seconds. The result describes the state observed then. It does not establish when the event occurred. An unsuccessful final read returns unavailable. A passing result covers the checks reported at observation time. Skipped and neutral results alone cannot pass. Later checks and branch protection require separate verification.
 
 ## Watch the run
 
@@ -66,7 +66,7 @@ The timeout defaults to 1,800 seconds and accepts 1 through 86,400 seconds. Tabl
 | 4 | Protocol error |
 | 5 | Head changed |
 | 6 | Pull request closed or merged |
-| 8 | Deadline reached |
+| 8 | Deadline reached and the final read still shows pending work |
 | 9 | Listener disconnected |
 | 130 | Interrupted |
 

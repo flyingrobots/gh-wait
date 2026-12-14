@@ -10,6 +10,7 @@ import {
   type Snapshot,
 } from "./wait.ts";
 import { listen, stream, type Trigger } from "./listen.ts";
+import { clockAction } from "./clock.ts";
 import { inspect } from "./github.ts";
 const ref = { id: "gh-wait.snapshot", version: "1.0.0" };
 const command = (intent: string) => ({
@@ -41,8 +42,7 @@ const tool = defineTool({
       : null,
 });
 async function wait(run: Run, target: Target) {
-  const controller = new AbortController();
-  const { signal } = controller;
+  let controller = new AbortController();
   let last: Snapshot | undefined;
   const publish = (outcome: Outcome | "waiting", trigger: Trigger | "stop") => {
     const count = (target.by ? last?.reviews : last?.checks)?.length ?? 0;
@@ -61,33 +61,74 @@ async function wait(run: Run, target: Target) {
       ref,
     );
   };
-  const interrupt = () => controller.abort("interrupted");
+
+  let interrupted = false;
+  const interrupt = () => {
+    interrupted = true;
+    controller.abort("interrupted");
+  };
+  let previous = Date.now();
+  const end = previous + target.timeout * 1000;
   const deadline = setTimeout(
     () => controller.abort("timeout"),
     target.timeout * 1000,
   );
-  process.once("SIGINT", interrupt);
-  process.once("SIGTERM", interrupt);
+  const watchdog = setInterval(() => {
+    const now = Date.now();
+    const action = clockAction(previous, now, end);
+    previous = now;
+    if (action !== "wait") controller.abort(action);
+  }, 1000);
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
   let result: Outcome;
   try {
-    result = await listen(
-      target,
-      stream(target, signal),
-      () => inspect(target, signal),
-      (s, why) => {
-        last = s;
-        if (decide(target, s) === "waiting") publish("waiting", why);
-      },
-    );
-  } catch {
-    result = "unavailable";
+    for (;;) {
+      const { signal } = controller;
+      try {
+        result = await listen(
+          target,
+          stream(target, signal),
+          () => inspect(target, signal),
+          (s, why) => {
+            last = s;
+            if (decide(target, s) === "waiting") publish("waiting", why);
+          },
+        );
+      } catch {
+        result = "unavailable";
+      }
+      if (!signal.aborted) break;
+      if (interrupted) {
+        result = "interrupted";
+        break;
+      }
+      if (signal.reason === "timeout" || Date.now() >= end) {
+        result = "timeout";
+        break;
+      }
+      controller = new AbortController();
+    }
+    clearInterval(watchdog);
+    clearTimeout(deadline);
+    if (interrupted) result = "interrupted";
+    else if (result === "timeout" || result === "disconnected") {
+      controller = new AbortController();
+      last = undefined;
+      try {
+        last = await inspect(target, controller.signal);
+        const observed = decide(target, last);
+        if (observed !== "waiting") result = observed;
+      } catch {
+        result = controller.signal.aborted ? "interrupted" : "unavailable";
+      }
+    }
   } finally {
+    clearInterval(watchdog);
     clearTimeout(deadline);
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
   }
-  if (signal.aborted)
-    result = signal.reason === "timeout" ? "timeout" : "interrupted";
   if (result === "unavailable" || result === "disconnected")
     run.error({
       code: "github." + result,

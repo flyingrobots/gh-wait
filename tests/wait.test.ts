@@ -139,3 +139,12 @@ it("combines pages and rejects count drift instead of claiming a partial pass", 
   expect(() => decode(checks, [first])).toThrow();
   expect(() => decode(checks, [first, page(3, "SUCCESS")])).toThrow();
 });
+
+import { clockAction } from "../src/clock.ts";
+it("reattaches after a gap unless the wall deadline already passed", () => {
+  expect(clockAction(0, 1000, 600000)).toBe("wait");
+  expect(clockAction(0, 5000, 600000)).toBe("reattach");
+  expect(clockAction(0, 599999, 600000)).toBe("reattach");
+  expect(clockAction(0, 600000, 600000)).toBe("timeout");
+  expect(clockAction(0, 1498000, 600000)).toBe("timeout");
+});

@@ -5,7 +5,8 @@
   "type": "module",
   "license": "Apache-2.0",
   "bin": {
-    "gh-wait": "./src/main.ts"
+    "gh-wait": "./src/main.ts",
+    "gh-wait-view": "./src/view/main.ts"
   },
   "scripts": {
     "test": "bun test",

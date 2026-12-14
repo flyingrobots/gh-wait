@@ -92,3 +92,34 @@ it("reports invalid arguments using the protocol", () => {
     rmSync(f.dir, { recursive: true });
   }
 });
+
+for (const [scenario, expected, status] of [
+  ["missed", "reviewed", 0],
+  ["checks", "passed", 0],
+  ["moved", "superseded", 5],
+  ["offline", "unavailable", 2],
+  ["idle", "timeout", 8],
+] as const) {
+  it(
+    "reconciles once on timeout after " + scenario,
+    () => {
+      const f = fixture();
+      try {
+        const args =
+          scenario === "missed"
+            ? ["review", url, "--by", "reviewer"]
+            : ["checks", url];
+        const p = f.run([...args, "--head", sha, "--timeout", "1"], scenario);
+        const records = lines(p.stdout.toString());
+        expect(
+          records.filter((r) => r.event === "result").map((r) => r.outcome),
+        ).toEqual(["waiting", expected]);
+        expect(p.exitCode).toBe(status);
+        expect(readFileSync(join(f.dir, "reads"), "utf8")).toBe("read\nread\n");
+      } finally {
+        rmSync(f.dir, { recursive: true });
+      }
+    },
+    10000,
+  );
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync, writeFileSync, watch } from "node:fs";
+import { existsSync, appendFileSync, writeFileSync, watch } from "node:fs";
 if (process.argv[2] === "event") {
   console.error("Listening for events.");
   setInterval(() => {}, 1000);
@@ -20,7 +20,11 @@ if (process.argv[2] === "event") {
     notify();
   }
 } else if (process.argv[2] === "api") {
-  const state = existsSync("observed") ? "SUCCESS" : "PENDING";
+  const again = existsSync("observed");
+  appendFileSync("reads", "read\n");
+  const scenario = process.env.SCENARIO;
+  if (again && scenario === "offline") process.exit(1);
+  const state = again && scenario !== "idle" ? "SUCCESS" : "PENDING";
   const oid = "a".repeat(40);
   const contexts = {
     totalCount: 1,
@@ -28,7 +32,8 @@ if (process.argv[2] === "event") {
   };
   const commit = { oid, statusCheckRollup: { contexts } };
   const pullRequest = {
-    headRefOid: oid,
+    headRefOid: again && scenario === "moved" ? "b".repeat(40) : oid,
+    reviews: { totalCount: Number(again), nodes: again ? [{ author: { login: "reviewer" }, commit: { oid }, state: "CHANGES_REQUESTED" }] : [] },
     state: "OPEN",
     commits: { nodes: [{ commit }] },
   };

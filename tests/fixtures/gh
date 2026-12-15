@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 import { existsSync, appendFileSync, writeFileSync, watch } from "node:fs";
 if (process.argv[2] === "event") {
-  console.error("Listening for events.");
+  if (process.env.SCENARIO !== "resume" || !existsSync("observed"))
+    console.error("Listening for events.");
   setInterval(() => {}, 1000);
   if (process.env.SCENARIO === "change") {
     const watcher = watch(".", notify);

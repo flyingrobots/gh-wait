@@ -123,3 +123,43 @@ for (const [scenario, expected, status] of [
     10000,
   );
 }
+
+it("reconciles on process resume before a replacement listener can attach", async () => {
+  const f = fixture();
+  const child = Bun.spawn(
+    [process.execPath, exe, "checks", url, "--head", sha, "--timeout", "60"],
+    {
+      cwd: f.dir,
+      stdout: "pipe",
+      env: {
+        PATH: resolve("tests/fixtures") + ":" + process.env.PATH,
+        HOME: f.dir,
+        PARLEY_VOUS_HISTORY: f.history,
+        SCENARIO: "resume",
+      },
+    },
+  );
+  const guard = setTimeout(() => child.kill("SIGTERM"), 3000);
+  try {
+    let output = "";
+    let resumed = false;
+    for await (const chunk of child.stdout) {
+      output += Buffer.from(chunk).toString();
+      if (!resumed && output.includes('"waiting"')) {
+        resumed = true;
+        process.kill(child.pid, "SIGCONT");
+      }
+    }
+    expect(await child.exited).toBe(0);
+    expect(lines(output).map((r) => r.outcome).filter(Boolean)).toEqual([
+      "waiting",
+      "passed",
+    ]);
+    expect(readFileSync(join(f.dir, "reads"), "utf8")).toBe("read\nread\n");
+  } finally {
+    clearTimeout(guard);
+    if (child.exitCode === null) child.kill();
+    await child.exited;
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});

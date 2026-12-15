@@ -1,77 +1,68 @@
 ---
-title: gh-wait
-summary: Follow checks or reviews on a specific GitHub pull request revision and watch the run alongside its Taskalisk dependencies.
+title: Wait for a GitHub pull request with gh-wait
+summary: Try a check run locally and follow its history in a terminal.
 type: how-to
 created: 2026-12-14T02:40:00Z
 visibility: public
 ---
 
-# gh-wait
+# Wait for a GitHub pull request with gh-wait
 
-Use `gh-wait` to wait for a GitHub pull request at a fixed commit. Open `gh-wait-view` in another terminal to see Parley-vous events alongside the Taskalisk dependency graph.
+Use `gh-wait` to wait for checks or a submitted review on one commit. If someone pushes another commit, the wait ends with `superseded`. You can try the waiter and its history viewer without a GitHub account.
 
-## Run a wait
+## Install the tools
 
-Install Bun and authenticate GitHub CLI with access to the repository. Check that `gh event listen --help` works. Keep a sibling checkout of [Parley-vous](https://github.com/flyingrobots/parley-vous) with its writer under `../parley-vous/packages/parley-vous`. Run Listing 1 from this checkout, substituting your pull request URL and intended full commit hash.
+Start in an empty directory with Git and Bun on your path. The lockfile points to the Parley-vous writer in a sibling checkout. Listing 1 puts both repositories where Bun expects them.
 
 ```sh
+git clone --depth=1 https://github.com/flyingrobots/parley-vous.git
+git clone --depth=1 https://github.com/flyingrobots/gh-wait.git
+cd gh-wait
 bun install --frozen-lockfile
-export PARLEY_VOUS_HISTORY="$HOME/.local/state/gh-wait/history"
-pr=https://github.com/flyingrobots/bijou/pull/1238
-head=661842116a1912595dbc3035040fcfca9fc4f76b
-bun src/main.ts checks "$pr" --head "$head" --timeout 1800 --human
 ```
 
-_Listing 1. The wait ends if the pull request moves to another commit._
+_Listing 1. The sibling checkouts supply the writer and the waiter without a global installation._
 
-Listing 2 shows the result observed while this revision was open. Omit `--human` to receive newline-delimited JSON records.
+Run the remaining examples from `gh-wait` in the same terminal. If Bun cannot find `parley-vous`, check that `../parley-vous/packages/parley-vous/package.json` exists.
+
+## Try a check locally
+
+Listing 2 runs the bundled GitHub CLI fixture in a temporary directory. It simulates one pending check that succeeds. The subshell keeps the fixture off your usual command path.
+
+```sh
+root=$PWD
+demo=$(mktemp -d)
+(
+  cd "${demo:?}" || exit 1
+  test -x "$root/tests/fixtures/gh" || { echo "Run from the gh-wait root" >&2; exit 1; }
+  PATH="$root/tests/fixtures:$PATH" SCENARIO=change PARLEY_VOUS_HISTORY="$demo/history" \
+    bun "$root/src/main.ts" checks https://github.com/example/widgets/pull/7 \
+    --head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --timeout 5 --human
+)
+```
+
+_Listing 2. The fixture records a complete wait under the temporary directory so you can inspect it afterward._
+
+Compare the last line with Listing 3. The first eight characters of the commit stay the same while the pending count drops to zero.
 
 ```text
-https://github.com/flyingrobots/bijou/pull/1238  66184211  passed  (observed 33, pending 0)
+https://github.com/example/widgets/pull/7  aaaaaaaa  waiting  (observed 1, pending 1)
+https://github.com/example/widgets/pull/7  aaaaaaaa  passed  (observed 1, pending 0)
 ```
 
-_Listing 2. All 33 reported checks had finished and at least one succeeded._
+_Listing 3. Captured output shows the single check passing on the requested revision._
 
-For a review, run `bun src/main.ts review "$pr" --head "$head" --by LOGIN` with the reviewer's GitHub login. A submitted comment, approval or request for changes on this commit satisfies the wait. Check the decision separately before merging.
+For a live repository, follow the [checks and review instructions](docs/topics/waiter/README.md). A successful review wait can still mean the reviewer requested changes.
 
-The waiter reads GitHub on listener attachment and relevant events. It depends on event delivery. A local clock check runs once a second. A gap of five seconds or more can indicate laptop sleep or a stalled process. On a gap or a process resume signal (`SIGCONT`), the waiter checks GitHub immediately if time remains. If the condition is still pending or the network is unavailable, it reconnects and checks again on attachment. Sleep counts toward the original wall-clock deadline. At timeout or disconnection the waiter makes one final read of the pinned revision, which can take up to 30 additional seconds. The result describes the state observed then. It does not establish when the event occurred. An unsuccessful final read returns unavailable. A passing result covers the checks reported at observation time. Skipped and neutral results alone cannot pass. Later checks and branch protection require separate verification.
+## Inspect the result
 
-## Watch the run
-
-In a second terminal, run Listing 3 from the same checkout. Supply an existing Taskalisk graph file. Omit both graph options for history alone.
+Open the terminal viewer with Listing 4. It reads the saved history and a fictional two-task graph from the checkout.
 
 ```sh
-bun src/view/main.ts --history "$HOME/.local/state/gh-wait/history" \
-  --dag ./dag.json --focus flyingrobots/bijou#1229
+bun src/view/main.ts --history "${demo:?run Listing 2 first}/history" \
+  --dag docs/examples/tasks.json --focus 'example/widgets#1'
 ```
 
-_Listing 3. The upper pane shows one hop around the focused issue. The lower pane follows local history._
+_Listing 4. The viewer places the two local tasks above the check history._
 
-Use the arrows to select a node and Enter to center it. Press `+` or `-` for one to three hops. Press `[` for older records and `]` to return to the latest. Press `q` to quit.
-
-Replace the snapshot atomically at the same path to refresh it. The viewer checks local files every 1.5 seconds and retains the last valid graph with a stale warning on read failure. The timestamp is the file modification time in UTC. The viewer never runs Taskalisk or contacts GitHub. An `unlocks` badge describes declared prerequisites in that snapshot. Confirm readiness with Taskalisk before dispatch.
-
-The viewer reads up to 512 KiB from each of the two newest daily history files and shows up to 100 complete records. Without `--history`, it uses `PARLEY_VOUS_HISTORY` or the Parley-vous history directory under `XDG_STATE_HOME` (default `~/.local/state`).
-
-## Interpret the exit status
-
-The timeout defaults to 1,800 seconds and accepts 1 through 86,400 seconds. Table 1 lists the waiter outcomes.
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | Checks passed or the requested review was submitted |
-| 1 | A check failed or no check succeeded after completion |
-| 2 | GitHub observation unavailable |
-| 3 | Invalid arguments |
-| 4 | Protocol error |
-| 5 | Head changed |
-| 6 | Pull request closed or merged |
-| 8 | Deadline reached and the final read still shows pending work |
-| 9 | Listener disconnected |
-| 130 | Interrupted |
-
-_Table 1. Recheck the intended commit before retrying a superseded wait._
-
-## Verify a change
-
-Run `bun run check`, `bun run lint` and `bun test`. The test suite uses a local GitHub CLI fixture.
+Look for **Write guide** above **PARLEY-VOUS** and `exit 0` below it. Press `↓` and then `Enter` to focus **Publish guide**. Press `q` to quit. The [documentation index](docs/README.md) covers other controls, wait outcomes and verification.

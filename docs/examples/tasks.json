@@ -1,0 +1,9 @@
+{
+  "nodes": [
+    { "id": "example/widgets#1", "title": "Write guide", "state": "wip" },
+    { "id": "example/widgets#2", "title": "Publish guide", "state": "blocked" }
+  ],
+  "edges": {
+    "declared": [{ "from": "example/widgets#1", "to": "example/widgets#2" }]
+  }
+}

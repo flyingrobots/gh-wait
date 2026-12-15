@@ -1,0 +1,23 @@
+---
+title: gh-wait documentation
+summary: Find the command, viewer control or verification procedure for a run.
+type: reference
+created: 2026-12-15T08:52:00Z
+visibility: public
+---
+
+# gh-wait documentation
+
+Start with the [local check example](../README.md) to generate a run with Bun. The waiter observes one GitHub revision. The viewer reads saved files and works offline.
+
+## Operate a wait
+
+Use the [waiter reference](topics/waiter/README.md) to select a reviewer, handle a changed commit or interpret an exit code. If your laptop slept, check [what the final observation proves](topics/waiter/README.md#resume-after-sleep).
+
+Use the [viewer reference](topics/viewer/README.md) to read the task graph and local history together. The [sample dependency graph](examples/tasks.json) works with the local example.
+
+## Maintain the tools
+
+Follow the [verification workflow](workflows/verification/README.md) to change the implementation. The [waiter test plan](topics/waiter/test-plan.md) and [viewer test plan](topics/viewer/test-plan.md) identify the tests that cover each contract.
+
+Choose the plan for the behavior you changed. A change to the history format affects both tools.

@@ -3,7 +3,7 @@ title: gh-wait
 summary: Follow checks or reviews on a specific GitHub pull request revision and watch the run alongside its Taskalisk dependencies.
 type: how-to
 created: 2026-12-14T02:40:00Z
-visibility: private
+visibility: public
 ---
 
 # gh-wait
@@ -12,7 +12,7 @@ Use `gh-wait` to wait for a GitHub pull request at a fixed commit. Open `gh-wait
 
 ## Run a wait
 
-Install Bun and authenticate GitHub CLI with access to the repository. Check that `gh event listen --help` works. Keep a sibling checkout of Parley-vous with its writer under `../parley-vous/packages/parley-vous`. Run Listing 1 from this checkout, substituting your pull request URL and intended full commit hash.
+Install Bun and authenticate GitHub CLI with access to the repository. Check that `gh event listen --help` works. Keep a sibling checkout of [Parley-vous](https://github.com/flyingrobots/parley-vous) with its writer under `../parley-vous/packages/parley-vous`. Run Listing 1 from this checkout, substituting your pull request URL and intended full commit hash.
 
 ```sh
 bun install --frozen-lockfile

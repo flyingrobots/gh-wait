@@ -151,10 +151,11 @@ it("reconciles on process resume before a replacement listener can attach", asyn
       }
     }
     expect(await child.exited).toBe(0);
-    expect(lines(output).map((r) => r.outcome).filter(Boolean)).toEqual([
-      "waiting",
-      "passed",
-    ]);
+    expect(
+      lines(output)
+        .map((r) => r.outcome)
+        .filter(Boolean),
+    ).toEqual(["waiting", "passed"]);
     expect(readFileSync(join(f.dir, "reads"), "utf8")).toBe("read\nread\n");
   } finally {
     clearTimeout(guard);

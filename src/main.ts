@@ -73,19 +73,40 @@ async function wait(run: Run, target: Target) {
     () => controller.abort("timeout"),
     target.timeout * 1000,
   );
+  // SIGCONT covers process suspension. The wall clock also catches machine
+  // sleep on systems that do not send the process a signal on wake.
+  const resume = () => controller.abort("reattach");
   const watchdog = setInterval(() => {
     const now = Date.now();
     const action = clockAction(previous, now, end);
     previous = now;
     if (action !== "wait") controller.abort(action);
   }, 1000);
+  process.on("SIGCONT", resume);
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
   let result: Outcome;
+  let recovering = false;
   try {
     for (;;) {
       const { signal } = controller;
       try {
+        if (recovering) {
+          // A stale connection may hang before its attach notification.
+          // Re-read again on attach to cover the subscription race.
+          last = undefined;
+          // The network may still be coming back. If this probe fails,
+          // give the normal listener and its attach read a chance.
+          last = await inspect(target, signal).catch(() => undefined);
+          signal.throwIfAborted();
+          if (last) {
+            const observed = decide(target, last);
+            if (observed !== "waiting") {
+              result = observed;
+              break;
+            }
+          }
+        }
         result = await listen(
           target,
           stream(target, signal),
@@ -98,6 +119,14 @@ async function wait(run: Run, target: Target) {
       } catch {
         result = "unavailable";
       }
+      // An expired connection can reject before the watchdog gets a turn.
+      if (
+        !signal.aborted &&
+        (result === "disconnected" || result === "unavailable")
+      ) {
+        const action = clockAction(previous, Date.now(), end);
+        if (action !== "wait") controller.abort(action);
+      }
       if (!signal.aborted) break;
       if (interrupted) {
         result = "interrupted";
@@ -107,6 +136,8 @@ async function wait(run: Run, target: Target) {
         result = "timeout";
         break;
       }
+      previous = Date.now();
+      recovering = true;
       controller = new AbortController();
     }
     clearInterval(watchdog);
@@ -126,6 +157,7 @@ async function wait(run: Run, target: Target) {
   } finally {
     clearInterval(watchdog);
     clearTimeout(deadline);
+    process.off("SIGCONT", resume);
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
   }

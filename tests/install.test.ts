@@ -2,26 +2,19 @@ import { it, expect } from "bun:test";
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   readlinkSync,
-  realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
+import { repo, sandbox } from "./install_sandbox.ts";
 
-// Every test runs install.sh against a temporary HOME, prefix and bin
-// directory. PATH holds only system directories, Bun and a per-test fake bin
-// directory, so a real sync-agents or gh on this machine is never reached.
-const repo = resolve(".");
-const installer = join(repo, "install.sh");
 const sha = "a".repeat(40);
 const url = "https://github.com/flyingrobots/bijou/pull/1238";
 const version = z
@@ -33,41 +26,6 @@ const marker = z.object({
   version: z.string(),
   commit: z.string(),
 });
-
-function sandbox() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "gh-wait-install-")));
-  const home = join(root, "home");
-  const fakebin = join(root, "fakebin");
-  mkdirSync(home);
-  mkdirSync(fakebin);
-  const env = {
-    HOME: home,
-    XDG_STATE_HOME: join(root, "state"),
-    PATH: [fakebin, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
-  };
-  return {
-    root,
-    home,
-    fakebin,
-    prefix: join(home, ".gh-wait"),
-    bin: join(home, ".local/bin"),
-    env,
-    run: (args: string[], script = installer) => {
-      const p = Bun.spawnSync(["bash", script, ...args], {
-        cwd: root,
-        env,
-        stdin: "ignore",
-        timeout: 120000,
-      });
-      return {
-        status: p.exitCode,
-        out: p.stdout.toString(),
-        err: p.stderr.toString(),
-      };
-    },
-    done: () => rmSync(root, { recursive: true, force: true }),
-  };
-}
 
 function waitWith(exe: string, cwd: string) {
   const fixtures = join(cwd, "fixtures");
@@ -158,7 +116,7 @@ it("re-installs idempotently, leaving no staging or backup directories", () => {
   }
 }, 120000);
 
-it("refuses to overwrite an unrecognized file at a bin path unless told to replace it", () => {
+it("refuses an unrecognized file at a bin path, and with --replace-bin moves it aside instead of deleting it", () => {
   const s = sandbox();
   try {
     mkdirSync(s.bin, { recursive: true });
@@ -174,6 +132,12 @@ it("refuses to overwrite an unrecognized file at a bin path unless told to repla
     expect(readlinkSync(join(s.bin, "gh-wait-view"))).toBe(
       join(s.prefix, "bin/gh-wait-view"),
     );
+    const backups = readdirSync(s.bin).filter((n) =>
+      n.startsWith("gh-wait-view.backup-"),
+    );
+    expect(backups.length).toBe(1);
+    expect(readFileSync(join(s.bin, backups[0] ?? ""), "utf8")).toBe("mine\n");
+    expect(forced.out).toContain(join(s.bin, backups[0] ?? ""));
   } finally {
     s.done();
   }
@@ -230,17 +194,25 @@ it("copies the skill into every detected agent skills directory and reports a ch
     const [claude] = skillDirs(s.home);
     const edited = join(claude ?? "", "gh-wait/SKILL.md");
     writeFileSync(edited, "my notes\n");
+    // A sentinel in the runtime shows the conflict stopped the install before
+    // the prefix was replaced.
+    writeFileSync(join(s.prefix, "sentinel"), "old");
     const conflict = s.run(["--skill=copy"]);
     expect(conflict.status).toBe(1);
     expect(conflict.err).toContain("conflict");
+    expect(conflict.err).toContain("nothing was installed");
     expect(readFileSync(edited, "utf8")).toBe("my notes\n");
+    expect(existsSync(join(s.prefix, "sentinel"))).toBe(true);
     const forced = s.run(["--skill=copy", "--force-skill"]);
     expect(forced.status).toBe(0);
     expect(readFileSync(edited, "utf8")).toBe(source);
+    const kept = readdirSync(claude ?? "").filter((n) =>
+      n.startsWith("gh-wait.backup-"),
+    );
+    expect(kept.length).toBe(1);
     expect(
-      readdirSync(claude ?? "").filter((n) => n.startsWith("gh-wait.backup-"))
-        .length,
-    ).toBe(1);
+      readFileSync(join(claude ?? "", kept[0] ?? "", "SKILL.md"), "utf8"),
+    ).toBe("my notes\n");
   } finally {
     s.done();
   }
@@ -302,6 +274,45 @@ it("stops and names the repository to clone when parley-vous is not beside the c
     expect(r.status).toBe(1);
     expect(r.err).toContain("https://github.com/flyingrobots/parley-vous");
     expect(existsSync(s.prefix)).toBe(false);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("checks every destination before cloning or installing dependencies in a source checkout", () => {
+  const s = sandbox();
+  try {
+    // A checkout with no sibling parley-vous and no node_modules: any write to
+    // a source checkout would show up as a clone prompt or a node_modules dir.
+    const tree = join(s.root, "src-tree");
+    const lone = join(tree, "gh-wait");
+    mkdirSync(join(lone, "skills"), { recursive: true });
+    for (const f of ["install.sh", "package.json"])
+      copyFileSync(join(repo, f), join(lone, f));
+    cpSync(join(repo, "skills/gh-wait"), join(lone, "skills/gh-wait"), {
+      recursive: true,
+    });
+    const script = join(lone, "install.sh");
+    const claude = join(s.home, ".claude/skills");
+    mkdirSync(join(claude, "gh-wait"), { recursive: true });
+    writeFileSync(join(claude, "gh-wait/SKILL.md"), "someone else's\n");
+    mkdirSync(s.bin, { recursive: true });
+    writeFileSync(join(s.bin, "gh-wait"), "mine\n");
+    for (const [args, reason] of [
+      [["--skill=none", "--prefix", s.home], "unsafe --prefix"],
+      [["--skill=none"], "--replace-bin"],
+      [["--skill=agent-hub", "--replace-bin"], "agent-hub is not installed"],
+      [["--skill=copy", "--replace-bin"], "skill conflict"],
+    ] as const) {
+      const r = s.run([...args], script);
+      expect(r.status).toBe(1);
+      expect(r.err).toContain(reason);
+      expect(r.err).not.toContain("parley-vous");
+    }
+    expect(readdirSync(tree)).toEqual(["gh-wait"]);
+    expect(existsSync(join(lone, "node_modules"))).toBe(false);
+    expect(existsSync(s.prefix)).toBe(false);
+    expect(readFileSync(join(s.bin, "gh-wait"), "utf8")).toBe("mine\n");
   } finally {
     s.done();
   }

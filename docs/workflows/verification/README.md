@@ -40,4 +40,6 @@ bun test
 
 _Listing 1. Type checking, formatting and the complete test suite cover both executables._
 
+The [CI workflow](../../../.github/workflows/ci.yml) runs the same three commands on every pull request and on `main`, against a pinned `parley-vous` commit and a pinned Bun. When gh-wait needs a newer writer, update that commit in the workflow in the same change.
+
 Verify that each command exits with zero and that Bun reports no failed tests. For a change to visible output, repeat the [local example](../../../README.md#try-a-check-locally) and compare the state transitions and controls with the documentation.

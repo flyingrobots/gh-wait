@@ -4,7 +4,7 @@ if (process.argv[2] === "event") {
   if (process.env.SCENARIO !== "resume" || !existsSync("observed"))
     console.error("Listening for events.");
   setInterval(() => {}, 1000);
-  if (process.env.SCENARIO === "change") {
+  if (["change", "late"].includes(process.env.SCENARIO ?? "")) {
     const watcher = watch(".", notify);
     let sent = false;
     function notify() {
@@ -27,10 +27,21 @@ if (process.argv[2] === "event") {
   if (again && scenario === "offline") process.exit(1);
   const state = again && scenario !== "idle" ? "SUCCESS" : "PENDING";
   const oid = "a".repeat(40);
-  const contexts = {
-    totalCount: 1,
-    nodes: [{ __typename: "StatusContext", state }],
+  // "late": a review bot skips at once; CI registers only on the second read.
+  const bot = {
+    __typename: "CheckRun",
+    name: "CodeRabbit",
+    status: "COMPLETED",
+    conclusion: "SKIPPED",
   };
+  const ci = { __typename: "StatusContext", context: "ci", state };
+  const nodes =
+    scenario === "late"
+      ? again
+        ? [bot, { ...ci, state: "SUCCESS" }]
+        : [bot]
+      : [ci];
+  const contexts = { totalCount: nodes.length, nodes };
   const commit = { oid, statusCheckRollup: { contexts } };
   const pullRequest = {
     headRefOid: again && scenario === "moved" ? "b".repeat(40) : oid,

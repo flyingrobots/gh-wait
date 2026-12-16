@@ -27,11 +27,13 @@ _Listing 1. Install from sibling checkouts._
 
 The installer checks every destination before it writes anything anywhere. Only when all of the [safety checks](#safety-checks) pass, including the skill questions and the skill conflict check, does it begin writing, in this order:
 
-1. **Source checkouts.** If Parley-vous is missing beside the checkout, it stops and names the repository to clone; on a terminal it first offers to clone it into `../parley-vous`, defaulting to no. If the Parley-vous checkout has no `node_modules`, it runs `bun install --frozen-lockfile` there. It then runs `bun install --frozen-lockfile` in the gh-wait checkout. These write `node_modules` in the checkouts. Staging directories, parked runtimes and replacement backups may also be created beside their respective destinations. Source-checkout dependency installation may populate Bun's package cache.
-2. **Staging.** It compiles both binaries into a `.gh-wait-stage.*` directory beside the prefix, runs each one's `--help` from a scratch directory inside it, and stops if either does not identify itself. A failed install removes the staging directory.
+1. **Source checkouts.** If Parley-vous is missing beside the checkout, it stops and names the repository to clone; on a terminal it first offers to clone it into `../parley-vous`, defaulting to no. If the Parley-vous checkout has no `node_modules`, it runs `bun install --frozen-lockfile` there. It then runs `bun install --frozen-lockfile` in the gh-wait checkout. These write `node_modules` in the checkouts. Source-checkout dependency installation may populate Bun's package cache.
+2. **Staging.** It compiles both binaries into a `.gh-wait-stage.*` directory beside the prefix, runs each one's `--help` from a scratch directory inside it, and stops if either does not identify itself. A failed install removes the staging directory. It then creates the bin directory if it does not exist.
 3. **Runtime.** It writes the runtime marker and swaps the staged directory into the prefix. See [recovery](#recovery-from-a-failed-swap).
-4. **Links.** It links each binary from the bin directory, first moving any entry you allowed with `--replace-bin` aside as `NAME.backup-TIMESTAMP`.
-5. **Skill.** It installs the agent skill as you chose.
+4. **Links.** It links each binary from the bin directory, first moving any entry you allowed with `--replace-bin` aside as `NAME.backup-TIMESTAMP`. Only after both links succeed is the previous runtime deleted.
+5. **Skill.** It installs the agent skill as you chose. A skill copy is staged in a `.gh-wait-skill.*` directory inside the skills directory, which is removed if the copy fails.
+
+Staging directories, parked runtimes and replacement backups may also be created beside their respective destinations.
 
 | Path | Contents |
 | --- | --- |
@@ -65,6 +67,8 @@ The installer refuses, and writes nothing, when:
 
 - the prefix is `/`, your home directory, a directory that contains your home directory, or overlaps the source checkout;
 - the prefix is a file or a symbolic link;
+- the bin directory is the prefix or inside it, or the prefix is at (or inside) a link path such as `BIN_DIR/gh-wait`;
+- the bin directory or the prefix's parent directory cannot be created or written, because it, or its nearest existing ancestor, is not a writable directory;
 - the prefix is a populated directory without a valid `.gh-wait-runtime` marker, unless you pass `--replace-runtime`;
 - a bin path holds a directory, or a file or link that does not point into a gh-wait runtime, unless you pass `--replace-bin` (a directory is never replaced);
 - `--skill=agent-hub` is requested but agent-hub is not installed;
@@ -84,8 +88,9 @@ Replacing an existing runtime takes two moves, so the install is not atomic:
 | Step 1 fails | The previous runtime stays in the prefix. The installer says it was left in place. |
 | Step 2 fails | The installer moves the previous runtime back and says it was restored. |
 | Step 2 fails and moving back also fails | The previous runtime is kept where step 1 put it, never deleted, and the installer prints its path and the command to restore it, such as `mv '/home/you/.gh-wait-old.Ab12Cd/prev' '/home/you/.gh-wait'`. The prefix is absent, so the links dangle. |
+| On upgrade, both steps succeed but linking fails | The new runtime is in the prefix. The previous runtime is kept in `.gh-wait-old.*/prev`, and the installer prints its path. Re-run the installer to create the links, then delete that directory. |
 
-_Table 3. The previous runtime is deleted only after the new one is in place._
+_Table 3. The previous runtime is deleted only after the new one is in place and both links point at it._
 
 To recover from the last row, either run the printed `mv` command to put the previous runtime back, or run `./install.sh` again: with the prefix absent it installs normally and reports any `.gh-wait-old.*/prev` it finds. Delete that directory once the new install works. Recovery from injected move failures is tested. Signal interruption, SIGKILL and power-loss recovery remain unverified. The installation protocol does not claim crash durability.
 

@@ -263,16 +263,26 @@ it("installs no skill with --skill=none, or when asked without a terminal", () =
   }
 }, 120000);
 
-it("stops and names the repository to clone when parley-vous is not beside the checkout", () => {
+it("installs dependencies from a checkout with no parley-vous beside it", () => {
   const s = sandbox();
   try {
+    // A lone checkout; a fake bun records what the installer asks of it and
+    // stops the run, so no network or real build is needed.
     const lone = join(s.root, "src-tree/gh-wait");
     mkdirSync(lone, { recursive: true });
     for (const f of ["install.sh", "package.json"])
       copyFileSync(join(repo, f), join(lone, f));
+    const log = join(s.root, "bun.log");
+    fakeTool(s.fakebin, "bun", [
+      "#!/bin/sh",
+      `printf '%s\\n' "$*" >> '${log}'`,
+      "exit 1",
+    ]);
     const r = s.run(["--skill=none"], join(lone, "install.sh"));
-    expect(r.status).toBe(1);
-    expect(r.err).toContain("https://github.com/flyingrobots/parley-vous");
+    expect(r.err).not.toContain("parley-vous");
+    expect(readFileSync(log, "utf8")).toBe("install --frozen-lockfile\n");
+    expect(r.status).not.toBe(0);
+    expect(readdirSync(join(s.root, "src-tree"))).toEqual(["gh-wait"]);
     expect(existsSync(s.prefix)).toBe(false);
   } finally {
     s.done();

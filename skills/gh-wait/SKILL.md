@@ -9,10 +9,9 @@ description: Wait on a GitHub pull request's CI checks or bot review with gh-wai
 
 ## Before the first wait
 
-Run `command -v gh-wait`. If it prints nothing, gh-wait is not installed. Install it with Bun and Git available, the two repositories side by side:
+Run `command -v gh-wait`. If it prints nothing, gh-wait is not installed. Install it with Bun and Git available:
 
 ```sh
-git clone https://github.com/flyingrobots/parley-vous.git
 git clone https://github.com/flyingrobots/gh-wait.git
 cd gh-wait && ./install.sh
 ```

@@ -18,31 +18,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # gh-wait is checked out alone: bun.lock pins parley-vous to one commit
+      # of its repository, so no sibling checkout is needed.
       - name: Check out gh-wait
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: gh-wait
           persist-credentials: false
 
-      # bun.lock resolves parley-vous from the sibling checkout
-      # ../parley-vous/packages/parley-vous, so CI recreates that layout.
-      # The commit is pinned so an upstream change cannot alter this run.
-      - name: Check out parley-vous
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: flyingrobots/parley-vous
-          ref: e540b3217ae5bfba3bd0b7ad5826879e1b471ee4
-          path: parley-vous
-          persist-credentials: false
-
       - name: Install pinned Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.3
-
-      - name: Install parley-vous dependencies
-        working-directory: parley-vous
-        run: bun install --frozen-lockfile
 
       - name: Install gh-wait dependencies
         working-directory: gh-wait

@@ -50,7 +50,7 @@ gh-wait review https://github.com/OWNER/REPO/pull/12 --head "$head" --by coderab
 gh pr view 12 --repo OWNER/REPO --json reviews -q '.reviews[].author.login' | sort -u
 ```
 
-Copy the login exactly as that prints it. A guessed login, or a bot that does not review this repository, never matches, and the wait only ends at `timeout`. Only a review submitted on the pinned commit counts; a review of an earlier commit does not. A review that requests changes still ends the wait as `reviewed`: read the review itself to learn the verdict.
+Use the login as that prints it; gh-wait ignores case when matching, but every other character must match. A guessed login, or a bot that does not review this repository, never matches, and the wait only ends at `timeout`. Only a review submitted on the pinned commit counts; a review of an earlier commit does not. A review that requests changes still ends the wait as `reviewed`: read the review itself to learn the verdict.
 
 ## Run it in the background
 

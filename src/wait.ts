@@ -44,9 +44,19 @@ export function parse(command: string, args: string[]): Target {
     const key = rest[i],
       value = rest[i + 1];
     if (key === "--expect" && value !== undefined) {
-      // A check name GitHub can report: one line, at most 255 characters.
-      if (!/^[^\p{Cc}]{1,255}$/u.test(value) || expected.includes(value))
-        throw Error("Give each --expect check name once, on one line");
+      // A check name GitHub can report: one line, at most 255 characters,
+      // no surrounding spaces. A value starting with -- is a forgotten name
+      // followed by the next flag, which would wait for a check that never
+      // reports; refuse it at startup instead.
+      if (
+        !/^[^\p{Cc}]{1,255}$/u.test(value) ||
+        value !== value.trim() ||
+        value.startsWith("--") ||
+        expected.includes(value)
+      )
+        throw Error(
+          "Give each --expect check name once: one line, no surrounding spaces, not a flag",
+        );
       expected.push(value);
       continue;
     }

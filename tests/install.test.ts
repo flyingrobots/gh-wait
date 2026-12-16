@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { repo, sandbox } from "./install_sandbox.ts";
+import { fakeTool, repo, sandbox } from "./install_sandbox.ts";
 
 const sha = "a".repeat(40);
 const url = "https://github.com/flyingrobots/bijou/pull/1238";
@@ -359,6 +359,74 @@ it("refuses an unwritable bin directory or prefix parent before writing, keeping
     ).toEqual([]);
   } finally {
     chmodSync(locked, 0o755);
+    s.done();
+  }
+}, 120000);
+
+it("resolves .. after a missing directory before checking destinations", () => {
+  // Template strings, not join(): join() would normalize the .. away.
+  const s = sandbox();
+  try {
+    const home = s.run(["--skill=none", "--prefix", `${s.home}/new/..`]);
+    expect(home.status).toBe(1);
+    expect(home.err).toContain("unsafe --prefix");
+    const bin = s.run([
+      "--skill=none",
+      "--prefix",
+      join(s.home, "runtime"),
+      "--bin-dir",
+      `${s.home}/new/../runtime/bin`,
+    ]);
+    expect(bin.status).toBe(1);
+    expect(bin.err).toContain("inside --prefix");
+    expect(readdirSync(s.home)).toEqual([]);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("never moves a replaced entry onto an existing backup", () => {
+  const s = sandbox();
+  try {
+    // Pin the timestamp so an earlier backup with the same name exists, as it
+    // would for a second installer started in the same second.
+    fakeTool(s.fakebin, "date", [
+      "#!/bin/bash",
+      'if [[ "$*" == *"%Y%m%dT%H%M%SZ"* ]]; then echo 20261216T000000Z; else exec /bin/date "$@"; fi',
+    ]);
+    mkdirSync(s.bin, { recursive: true });
+    writeFileSync(join(s.bin, "gh-wait.backup-20261216T000000Z"), "earlier\n");
+    writeFileSync(join(s.bin, "gh-wait"), "original\n");
+    const populated = join(s.root, "populated");
+    mkdirSync(join(s.root, "populated.backup-20261216T000000Z"));
+    mkdirSync(populated);
+    writeFileSync(join(populated, "keep"), "keep");
+    const r = s.run([
+      "--skill=none",
+      "--replace-bin",
+      "--replace-runtime",
+      "--prefix",
+      populated,
+    ]);
+    expect(r.status).toBe(0);
+    const binBackups = readdirSync(s.bin)
+      .filter((n) => n.startsWith("gh-wait.backup-"))
+      .map((n) => readFileSync(join(s.bin, n), "utf8"))
+      .sort();
+    expect(binBackups).toEqual(["earlier\n", "original\n"]);
+    expect(
+      readdirSync(join(s.root, "populated.backup-20261216T000000Z")),
+    ).toEqual([]);
+    const runtimeBackups = readdirSync(s.root).filter(
+      (n) =>
+        n.startsWith("populated.backup-") &&
+        n !== "populated.backup-20261216T000000Z",
+    );
+    expect(runtimeBackups.length).toBe(1);
+    expect(readdirSync(join(s.root, runtimeBackups[0] ?? ""))).toEqual([
+      "keep",
+    ]);
+  } finally {
     s.done();
   }
 }, 120000);

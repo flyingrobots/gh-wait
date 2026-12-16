@@ -1,0 +1,109 @@
+import { it, expect } from "bun:test";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import {
+  fakeTool,
+  installer,
+  sandbox,
+  skillDigest,
+} from "./install_sandbox.ts";
+
+// An "older copy" is a skill directory whose content differs from this
+// checkout's skill but whose .gh-wait-skill marker matches that content, as
+// an untouched install from an earlier revision would.
+function olderCopy(dir: string) {
+  const dest = join(dir, "gh-wait");
+  mkdirSync(dest, { recursive: true });
+  writeFileSync(join(dest, "SKILL.md"), "older skill\n");
+  writeFileSync(join(dest, ".gh-wait-skill"), skillDigest(dest) + "\n");
+  return dest;
+}
+
+it("treats a symbolic link added to an earlier copy as an edit, not an upgrade", () => {
+  const s = sandbox();
+  try {
+    const claude = join(s.home, ".claude/skills");
+    const dest = olderCopy(claude);
+    symlinkSync("/etc/hosts", join(dest, "notes"));
+    const r = s.run(["--skill=copy"]);
+    expect(r.status).toBe(1);
+    expect(r.err).toContain("skill conflict");
+    expect(lstatSync(join(dest, "notes")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(dest, "SKILL.md"), "utf8")).toBe("older skill\n");
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("upgrades an untouched earlier copy", () => {
+  const s = sandbox();
+  try {
+    const claude = join(s.home, ".claude/skills");
+    const dest = olderCopy(claude);
+    const r = s.run(["--skill=copy"]);
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(dest, "SKILL.md"), "utf8")).not.toBe(
+      "older skill\n",
+    );
+    expect(readdirSync(claude)).toEqual(["gh-wait"]);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("installs once into skills directories that are the same physical directory", () => {
+  const s = sandbox();
+  try {
+    const agents = join(s.home, ".agents/skills");
+    mkdirSync(agents, { recursive: true });
+    mkdirSync(join(s.home, ".claude"));
+    symlinkSync(agents, join(s.home, ".claude/skills"));
+    const r = s.run(["--skill=copy"]);
+    expect(r.status).toBe(0);
+    expect(readdirSync(agents)).toEqual(["gh-wait"]);
+    expect(
+      readdirSync(join(agents, "gh-wait")).filter((n) =>
+        n.startsWith(".gh-wait-skill."),
+      ),
+    ).toEqual([]);
+    expect(s.run(["--skill=copy"]).status).toBe(0);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("keeps an earlier copy that is edited while the installer builds", () => {
+  const s = sandbox();
+  try {
+    const claude = join(s.home, ".claude/skills");
+    const dest = olderCopy(claude);
+    // A bun wrapper that edits the copy during the build, after the
+    // installer has classified it as an untouched upgrade.
+    fakeTool(s.fakebin, "bun", [
+      "#!/bin/bash",
+      'if [[ "$1" == build ]]; then printf "edited during build\\n" >> "$EDIT_DURING_BUILD"; fi',
+      'exec "$REAL_BUN" "$@"',
+    ]);
+    const r = s.run(["--skill=copy"], installer, {
+      EDIT_DURING_BUILD: join(dest, "SKILL.md"),
+      REAL_BUN: process.execPath,
+    });
+    expect(r.status).toBe(1);
+    expect(r.err).toContain("skill conflict");
+    expect(readFileSync(join(dest, "SKILL.md"), "utf8")).toStartWith(
+      "older skill\nedited during build\n",
+    );
+    expect(readdirSync(claude)).toEqual(["gh-wait"]);
+    expect(existsSync(join(s.prefix, ".gh-wait-runtime"))).toBe(true);
+  } finally {
+    s.done();
+  }
+}, 120000);

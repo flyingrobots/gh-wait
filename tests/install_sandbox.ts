@@ -73,3 +73,27 @@ export function failingMv(fakebin: string) {
   writeFileSync(join(fakebin, "mv"), script);
   chmodSync(join(fakebin, "mv"), 0o755);
 }
+
+/** Put an executable script named `name` on the sandbox PATH. */
+export function fakeTool(fakebin: string, name: string, lines: string[]) {
+  writeFileSync(join(fakebin, name), [...lines, ""].join("\n"));
+  chmodSync(join(fakebin, name), 0o755);
+}
+
+/**
+ * The skill digest exactly as install.sh computes it: its own sha256 and
+ * skill_digest functions are extracted and run, so the test follows any
+ * change to the digest format.
+ */
+export function skillDigest(dir: string) {
+  const p = Bun.spawnSync([
+    "bash",
+    "-c",
+    'set -e; eval "$(sed -n "/^sha256() {/,/^}/p;/^skill_digest() {/,/^}/p" "$1")"; SKILL_MARKER_NAME=.gh-wait-skill; skill_digest "$2"',
+    "_",
+    installer,
+    dir,
+  ]);
+  if (p.exitCode !== 0) throw Error(p.stderr.toString());
+  return p.stdout.toString().trim();
+}

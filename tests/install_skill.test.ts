@@ -157,3 +157,23 @@ it("prints where an edited earlier copy is when it cannot be put back", () => {
     s.done();
   }
 }, 120000);
+
+it("refuses a skill destination that overlaps the runtime prefix, before writing", () => {
+  const s = sandbox();
+  try {
+    const claude = join(s.home, ".claude/skills");
+    const codex = join(s.home, ".codex/skills");
+    mkdirSync(claude, { recursive: true });
+    mkdirSync(codex, { recursive: true });
+    for (const prefix of [join(claude, "gh-wait"), codex]) {
+      const r = s.run(["--skill=copy", "--prefix", prefix]);
+      expect(r.status).toBe(1);
+      expect(r.err).toContain("overlaps --prefix");
+    }
+    expect(readdirSync(claude)).toEqual([]);
+    expect(readdirSync(codex)).toEqual([]);
+    expect(existsSync(s.bin)).toBe(false);
+  } finally {
+    s.done();
+  }
+}, 120000);

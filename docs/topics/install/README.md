@@ -72,6 +72,7 @@ The installer refuses, and writes nothing, when:
 - the prefix is a populated directory without a valid `.gh-wait-runtime` marker, unless you pass `--replace-runtime`;
 - a bin path holds a directory, or a file or link that does not point into a gh-wait runtime, unless you pass `--replace-bin` (a directory is never replaced);
 - `--skill=agent-hub` is requested but agent-hub is not installed;
+- a chosen skill destination (`SKILLS_DIR/gh-wait`) is the prefix, is inside it, or contains it;
 - a chosen skills directory is not writable, or holds a `gh-wait` entry that differs from this skill and is not an unedited earlier copy, unless you pass `--force-skill`.
 
 agent-hub applies its own conflict rules when `sync-agents` runs, which happens after the binaries are installed; if it fails, gh-wait stays installed and the installer exits `1`.

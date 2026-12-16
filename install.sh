@@ -349,6 +349,11 @@ conflicts=0
 for d in ${COPY_DIRS[@]+"${COPY_DIRS[@]}"}; do
   dest="$d/gh-wait"
   [[ -w "$d" ]] || die "cannot write to skills directory $d"
+  # The runtime swap would create or replace an overlapping destination first,
+  # and the skill copy would then nest inside it.
+  if [[ "$dest" == "$PREFIX" || "$dest" == "$PREFIX/"* || "$PREFIX" == "$dest/"* ]]; then
+    die "refusing to copy the skill into $dest, which overlaps --prefix $PREFIX"
+  fi
   if [[ ! -e "$dest" && ! -L "$dest" ]]; then
     action="install"
   elif [[ -d "$dest" && ! -L "$dest" && "$(skill_digest "$dest")" == "$SKILL_DIGEST" ]]; then

@@ -27,7 +27,7 @@ _Listing 1. Install from sibling checkouts._
 
 The installer checks every destination before it writes anything anywhere. Only when all of the [safety checks](#safety-checks) pass, including the skill questions and the skill conflict check, does it begin writing, in this order:
 
-1. **Source checkouts.** If Parley-vous is missing beside the checkout, it stops and names the repository to clone; on a terminal it first offers to clone it into `../parley-vous`, defaulting to no. If the Parley-vous checkout has no `node_modules`, it runs `bun install --frozen-lockfile` there. It then runs `bun install --frozen-lockfile` in the gh-wait checkout. These write `node_modules` in the checkouts and may fill Bun's package cache (`~/.bun/install/cache` by default). Nothing else is written outside the prefix, the bin directory and the skill directories you choose.
+1. **Source checkouts.** If Parley-vous is missing beside the checkout, it stops and names the repository to clone; on a terminal it first offers to clone it into `../parley-vous`, defaulting to no. If the Parley-vous checkout has no `node_modules`, it runs `bun install --frozen-lockfile` there. It then runs `bun install --frozen-lockfile` in the gh-wait checkout. These write `node_modules` in the checkouts. Staging directories, parked runtimes and replacement backups may also be created beside their respective destinations. Source-checkout dependency installation may populate Bun's package cache.
 2. **Staging.** It compiles both binaries into a `.gh-wait-stage.*` directory beside the prefix, runs each one's `--help` from a scratch directory inside it, and stops if either does not identify itself. A failed install removes the staging directory.
 3. **Runtime.** It writes the runtime marker and swaps the staged directory into the prefix. See [recovery](#recovery-from-a-failed-swap).
 4. **Links.** It links each binary from the bin directory, first moving any entry you allowed with `--replace-bin` aside as `NAME.backup-TIMESTAMP`.
@@ -83,11 +83,11 @@ Replacing an existing runtime takes two moves, so the install is not atomic:
 | --- | --- |
 | Step 1 fails | The previous runtime stays in the prefix. The installer says it was left in place. |
 | Step 2 fails | The installer moves the previous runtime back and says it was restored. |
-| Step 2 fails and moving back also fails, or the installer is interrupted between the steps | The previous runtime is kept where step 1 put it, never deleted, and the installer prints its path and the command to restore it, such as `mv '/home/you/.gh-wait-old.Ab12Cd/prev' '/home/you/.gh-wait'`. The prefix is absent, so the links dangle. |
+| Step 2 fails and moving back also fails | The previous runtime is kept where step 1 put it, never deleted, and the installer prints its path and the command to restore it, such as `mv '/home/you/.gh-wait-old.Ab12Cd/prev' '/home/you/.gh-wait'`. The prefix is absent, so the links dangle. |
 
 _Table 3. The previous runtime is deleted only after the new one is in place._
 
-To recover from the last row, either run the printed `mv` command to put the previous runtime back, or run `./install.sh` again: with the prefix absent it installs normally and reports any `.gh-wait-old.*/prev` it finds. Delete that directory once the new install works. A process killed outright (`SIGKILL`, power loss) between the steps prints nothing, but leaves the same `.gh-wait-old.*/prev` directory for you to restore or delete.
+To recover from the last row, either run the printed `mv` command to put the previous runtime back, or run `./install.sh` again: with the prefix absent it installs normally and reports any `.gh-wait-old.*/prev` it finds. Delete that directory once the new install works. Recovery from injected move failures is tested. Signal interruption, SIGKILL and power-loss recovery remain unverified. The installation protocol does not claim crash durability.
 
 ## The agent skill
 

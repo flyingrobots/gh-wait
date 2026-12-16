@@ -318,6 +318,51 @@ it("checks every destination before cloning or installing dependencies in a sour
   }
 }, 120000);
 
+it("refuses a bin directory inside the prefix, or a prefix at a link path, before writing", () => {
+  const s = sandbox();
+  try {
+    const cases: [string[], string][] = [
+      [["--bin-dir", join(s.prefix, "bin")], "inside --prefix"],
+      [["--bin-dir", s.prefix], "inside --prefix"],
+      [["--prefix", join(s.bin, "gh-wait")], "link path"],
+      [["--prefix", join(s.bin, "gh-wait-view/rt")], "link path"],
+    ];
+    for (const [args, reason] of cases) {
+      const r = s.run(["--skill=none", ...args]);
+      expect(r.status).toBe(1);
+      expect(r.err).toContain(reason);
+    }
+    expect(readdirSync(s.home)).toEqual([]);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("refuses an unwritable bin directory or prefix parent before writing, keeping an installed runtime", () => {
+  const s = sandbox();
+  const locked = join(s.root, "locked");
+  try {
+    expect(s.run(["--skill=none"]).status).toBe(0);
+    writeFileSync(join(s.prefix, "sentinel"), "previous");
+    mkdirSync(locked);
+    chmodSync(locked, 0o555);
+    const bin = s.run(["--skill=none", "--bin-dir", join(locked, "bin")]);
+    expect(bin.status).toBe(1);
+    expect(bin.err).toContain("bin directory");
+    expect(readFileSync(join(s.prefix, "sentinel"), "utf8")).toBe("previous");
+    const prefix = s.run(["--skill=none", "--prefix", join(locked, "rt")]);
+    expect(prefix.status).toBe(1);
+    expect(prefix.err).toContain("parent of --prefix");
+    expect(readdirSync(locked)).toEqual([]);
+    expect(
+      readdirSync(s.home).filter((n) => n.startsWith(".gh-wait-")),
+    ).toEqual([]);
+  } finally {
+    chmodSync(locked, 0o755);
+    s.done();
+  }
+}, 120000);
+
 it("rejects an unknown option and an unknown skill mode", () => {
   const s = sandbox();
   try {

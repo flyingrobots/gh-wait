@@ -144,3 +144,40 @@ it("with --replace-runtime, restores or preserves the replaced directory when th
     s.done();
   }
 }, 120000);
+
+it("keeps the previous runtime until the links are in place", () => {
+  const { s, fail, viewWorks } = installed();
+  try {
+    const r = fail("*/.gh-wait.link.*");
+    expect(r.status).toBe(1);
+    expect(existsSync(join(s.prefix, ".gh-wait-runtime"))).toBe(true);
+    expect(existsSync(join(s.prefix, "sentinel"))).toBe(false);
+    const m = r.err.match(/previous runtime is preserved at (\S+);/);
+    expect(m).not.toBeNull();
+    expect(readFileSync(join(m?.[1] ?? "", "sentinel"), "utf8")).toBe(
+      "previous",
+    );
+    expect(r.err).toContain(`the new runtime is in ${s.prefix}`);
+    const rerun = s.run(["--skill=none"]);
+    expect(rerun.status).toBe(0);
+    expect(viewWorks()).toBe(true);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("removes its skill staging directory when copying the skill fails", () => {
+  const s = sandbox();
+  failingMv(s.fakebin);
+  try {
+    const claude = join(s.home, ".claude/skills");
+    mkdirSync(claude, { recursive: true });
+    const r = s.run(["--skill=copy"], installer, {
+      MV_FAIL: "*/.gh-wait-skill.*",
+    });
+    expect(r.status).toBe(1);
+    expect(readdirSync(claude)).toEqual([]);
+  } finally {
+    s.done();
+  }
+}, 120000);

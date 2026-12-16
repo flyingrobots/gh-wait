@@ -12,7 +12,7 @@ Use [checks](#checks) for the check set and [review](#review) for a submission f
 
 ## Checks
 
-Install the [sibling checkouts](../../../README.md#install-the-tools) and authenticate GitHub CLI with read access. Verify that `gh event listen --help` works. Set `PR_URL` to the canonical pull request URL and `HEAD_SHA` to the full revision you intend to observe. Listing 1 uses your values.
+[Install the tools](../../../README.md#install-the-tools) and authenticate GitHub CLI with read access. Verify that `gh event listen --help` works. Set `PR_URL` to the canonical pull request URL and `HEAD_SHA` to the full revision you intend to observe. Listing 1 uses your values.
 
 ```sh
 bun src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \

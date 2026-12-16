@@ -12,22 +12,31 @@ visibility: public
 
 ## Install
 
-You need Git, [Bun](https://bun.sh), macOS or Linux, and the [Parley-vous](https://github.com/flyingrobots/parley-vous) checkout beside the gh-wait checkout, because `bun.lock` resolves the writer from `../parley-vous/packages/parley-vous`.
+You need Git, [Bun](https://bun.sh), macOS or Linux, and network access to GitHub and the npm registry for the first `bun install`. The [Parley-vous](https://github.com/flyingrobots/parley-vous) writer is pinned in `package.json` and `bun.lock` to one commit of its repository, so no other checkout is needed.
 
 ```sh
-git clone https://github.com/flyingrobots/parley-vous.git
 git clone https://github.com/flyingrobots/gh-wait.git
 cd gh-wait
 ./install.sh
 ```
 
-_Listing 1. Install from sibling checkouts._
+_Listing 1. Install from a single checkout._
+
+### The Parley-vous pin
+
+Parley-vous is not published to npm, and the writer lives in the `packages/parley-vous` folder of its repository, whose root is a private workspace. Bun cannot install a subfolder of a git repository, so gh-wait depends on the whole repository at one commit (`"parley-vous": "github:flyingrobots/parley-vous#<full SHA>"` in `package.json`), and `tsconfig.json` maps `parley-vous/write` to `packages/parley-vous/src/write/index.ts` inside it. Bun records the commit and the archive's integrity hash in `bun.lock`. Because Bun installs none of that package's own dependencies, gh-wait declares them itself with the same version specs.
+
+To move to a newer Parley-vous commit:
+
+1. Replace the SHA in the `parley-vous` entry of `package.json` with the new full commit SHA.
+2. Copy the `dependencies` of `packages/parley-vous/package.json` at that commit into gh-wait's `dependencies`, with the same specs.
+3. Run `bun install` to update `bun.lock`, then `bun test` and `bun run check`. `tests/dependency_pin.test.ts` fails if the pin is not a full SHA, if `bun.lock` disagrees with `package.json`, if `parley-vous/write` does not resolve into the pinned package, or if a dependency of the pinned package is missing or has a different spec.
 
 ## What it writes, in order
 
 The installer checks every destination before it writes anything anywhere. Only when all of the [safety checks](#safety-checks) pass, including the skill questions and the skill conflict check, does it begin writing, in this order:
 
-1. **Source checkouts.** If Parley-vous is missing beside the checkout, it stops and names the repository to clone; on a terminal it first offers to clone it into `../parley-vous`, defaulting to no. If the Parley-vous checkout has no `node_modules`, it runs `bun install --frozen-lockfile` there. It then runs `bun install --frozen-lockfile` in the gh-wait checkout. These write `node_modules` in the checkouts. Source-checkout dependency installation may populate Bun's package cache.
+1. **Source checkout.** It runs `bun install --frozen-lockfile` in the gh-wait checkout, which downloads the pinned Parley-vous commit and the npm dependencies if they are not installed yet. This writes `node_modules` in the checkout. Source-checkout dependency installation may populate Bun's package cache.
 2. **Staging.** It compiles both binaries into a `.gh-wait-stage.*` directory beside the prefix, runs each one's `--help` from a scratch directory inside it, and stops if either does not identify itself. A failed install removes the staging directory. It then creates the bin directory if it does not exist.
 3. **Runtime.** It writes the runtime marker and swaps the staged directory into the prefix. See [recovery](#recovery-from-a-failed-swap).
 4. **Links.** It links each binary from the bin directory, first moving any entry you allowed with `--replace-bin` aside as `NAME.backup-TIMESTAMP.XXXXXX`. Only after both links succeed is the previous runtime deleted.

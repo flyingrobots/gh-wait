@@ -12,21 +12,17 @@ Use `gh-wait` to wait for checks or a submitted review on one commit. If someone
 
 ## Install the tools
 
-Start in an empty directory with Git and Bun on your path. The lockfile points to the Parley-vous writer in a sibling checkout. Listing 1 puts both repositories where Bun expects them.
+Start in an empty directory with Git and Bun on your path. The lockfile pins the [Parley-vous](https://github.com/flyingrobots/parley-vous) writer to one commit of its repository, and `bun install` fetches it, so you clone only gh-wait.
 
 ```sh
-git clone --depth=1 https://github.com/flyingrobots/parley-vous.git
 git clone --depth=1 https://github.com/flyingrobots/gh-wait.git
-(cd parley-vous && bun install --frozen-lockfile)
 cd gh-wait
 bun install --frozen-lockfile
 ```
 
-_Listing 1. The sibling checkouts supply the writer and the waiter without a global installation._
+_Listing 1. One clone and one install supply the waiter and its writer without a global installation._
 
-The writer has its own dependencies, so install them in `parley-vous` too. Without them the test suite cannot load the writer's secret-pattern module.
-
-Run the remaining examples from `gh-wait` in the same terminal. If Bun cannot find `parley-vous`, check that `../parley-vous/packages/parley-vous/package.json` exists.
+Run the remaining examples from `gh-wait` in the same terminal. To put standalone commands on your PATH instead, see [install, upgrade and uninstall](docs/topics/install/README.md).
 
 ## Try a check locally
 

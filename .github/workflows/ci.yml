@@ -56,6 +56,12 @@ jobs:
         working-directory: gh-wait
         run: bun run lint
 
+      # ubuntu-latest ships ShellCheck; print its version so a runner image
+      # change that alters the verdict is visible in the log.
+      - name: Lint the installer
+        working-directory: gh-wait
+        run: shellcheck --version && shellcheck install.sh
+
       - name: Run tests
         working-directory: gh-wait
         run: bun test

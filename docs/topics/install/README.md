@@ -30,8 +30,8 @@ The installer checks every destination before it writes anything anywhere. Only 
 1. **Source checkouts.** If Parley-vous is missing beside the checkout, it stops and names the repository to clone; on a terminal it first offers to clone it into `../parley-vous`, defaulting to no. If the Parley-vous checkout has no `node_modules`, it runs `bun install --frozen-lockfile` there. It then runs `bun install --frozen-lockfile` in the gh-wait checkout. These write `node_modules` in the checkouts. Source-checkout dependency installation may populate Bun's package cache.
 2. **Staging.** It compiles both binaries into a `.gh-wait-stage.*` directory beside the prefix, runs each one's `--help` from a scratch directory inside it, and stops if either does not identify itself. A failed install removes the staging directory. It then creates the bin directory if it does not exist.
 3. **Runtime.** It writes the runtime marker and swaps the staged directory into the prefix. See [recovery](#recovery-from-a-failed-swap).
-4. **Links.** It links each binary from the bin directory, first moving any entry you allowed with `--replace-bin` aside as `NAME.backup-TIMESTAMP`. Only after both links succeed is the previous runtime deleted.
-5. **Skill.** It installs the agent skill as you chose. A skill copy is staged in a `.gh-wait-skill.*` directory inside the skills directory, which is removed if the copy fails.
+4. **Links.** It links each binary from the bin directory, first moving any entry you allowed with `--replace-bin` aside as `NAME.backup-TIMESTAMP.XXXXXX`. Only after both links succeed is the previous runtime deleted.
+5. **Skill.** It installs the agent skill as you chose. A skill copy is staged in a `.gh-wait-skill.*` directory inside the skills directory, which is removed if the copy fails; an upgrade also parks the old copy briefly in a `.gh-wait-skill-old.*` directory there.
 
 Staging directories, parked runtimes and replacement backups may also be created beside their respective destinations.
 
@@ -46,7 +46,7 @@ _Table 1. What a default install creates._
 
 The installer never edits shell startup files. If the bin directory is not on `PATH`, it prints the `export PATH=...` line to add to your profile.
 
-It deletes only what it can recognize as its own: its staging directories, an empty prefix directory before moving the new runtime in, the previous marked runtime once the new one is in place, and a skill copy that still matches the digest it recorded. Everything else it replaces (an unrecognized prefix, bin entry or skill directory) is moved aside as a `.backup-TIMESTAMP` sibling and never deleted.
+It deletes only what it can recognize as its own: its staging directories, an empty prefix directory before moving the new runtime in, the previous marked runtime once the new one is in place, and a skill copy that still matches the digest it recorded. Everything else it replaces (an unrecognized prefix, bin entry or skill directory) is moved aside as a `.backup-TIMESTAMP.XXXXXX` sibling and never deleted. `mktemp` picks the `XXXXXX` part, so two installers started in the same second never share a backup name.
 
 ## Options
 
@@ -55,9 +55,9 @@ It deletes only what it can recognize as its own: its staging directories, an em
 | `--prefix DIR` | Runtime directory instead of `~/.gh-wait`. `GH_WAIT_HOME` sets the same default. |
 | `--bin-dir DIR` | Directory for the links instead of `~/.local/bin`. |
 | `--skill MODE` | `ask` (the default), `agent-hub`, `copy` or `none`. See [the agent skill](#the-agent-skill). |
-| `--force-skill` | Replace an existing, different `gh-wait` skill directory, moving the old one aside as `gh-wait.backup-TIMESTAMP`. |
-| `--replace-runtime` | Move an unrecognized populated prefix aside as `PREFIX.backup-TIMESTAMP` and install in its place. |
-| `--replace-bin` | Move an unrecognized file or link at a bin path aside as `NAME.backup-TIMESTAMP` and link in its place. |
+| `--force-skill` | Replace an existing, different `gh-wait` skill directory, moving the old one aside as `gh-wait.backup-TIMESTAMP.XXXXXX`. |
+| `--replace-runtime` | Move an unrecognized populated prefix aside as `PREFIX.backup-TIMESTAMP.XXXXXX` and install in its place. |
+| `--replace-bin` | Move an unrecognized file or link at a bin path aside as `NAME.backup-TIMESTAMP.XXXXXX` and link in its place. |
 
 _Table 2. Options that take a value also accept the `--option=value` form._
 
@@ -80,7 +80,7 @@ agent-hub applies its own conflict rules when `sync-agents` runs, which happens 
 
 Replacing an existing runtime takes two moves, so the install is not atomic:
 
-1. The previous runtime moves out of the prefix into a private `.gh-wait-old.*/prev` directory beside it. With `--replace-runtime` it moves to `PREFIX.backup-TIMESTAMP` instead.
+1. The previous runtime moves out of the prefix into a private `.gh-wait-old.*/prev` directory beside it. With `--replace-runtime` it moves to `PREFIX.backup-TIMESTAMP.XXXXXX` instead.
 2. The staged runtime moves into the prefix.
 
 | Failure | Result |
@@ -99,7 +99,7 @@ To recover from the last row, either run the printed `mv` command to put the pre
 The skill at `skills/gh-wait` tells coding agents to use gh-wait whenever they would wait for pull request checks or a review bot. The installer copies it into the prefix first, so nothing it installs points at the checkout. Every question is asked before the build starts.
 
 - **agent-hub**: if [agent-hub](https://github.com/flyingrobots/agent-hub) is installed (`sync-agents` is on `PATH`, or `~/.agent-hub` carries its runtime marker), `ask` mode asks "Use agent-hub to install the gh-wait skill?". On yes, or with `--skill=agent-hub`, it runs `sync-agents --human --skill ~/.gh-wait/skills/gh-wait`, adding `--force-skill` when you passed it.
-- **copy**: otherwise, `ask` mode lists the agent skills directories that exist among `~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills`, `~/.gemini/skills`, `~/.cursor/skills` and `${XDG_CONFIG_HOME:-~/.config}/opencode/skills`, and asks whether to install into all, each (asking per directory) or none. `--skill=copy` installs into all of them without asking. Each copy carries a `.gh-wait-skill` digest, so a later install can upgrade a copy you have not edited. Any other differing `gh-wait` entry is a conflict that stops the install before anything is written; pass `--force-skill` to move it aside instead.
+- **copy**: otherwise, `ask` mode lists the agent skills directories that exist among `~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills`, `~/.gemini/skills`, `~/.cursor/skills` and `${XDG_CONFIG_HOME:-~/.config}/opencode/skills`, and asks whether to install into all, each (asking per directory) or none. `--skill=copy` installs into all of them without asking. Directories that are the same physical directory (one a symlink to the other) get one copy. Each copy carries a `.gh-wait-skill` digest of its files and symbolic links, so a later install can upgrade a copy you have not edited. Any other differing `gh-wait` entry is a conflict that stops the install before anything is written; pass `--force-skill` to move it aside instead. An upgrade parks the old copy, moves the new one in, and deletes the parked copy only if it is still unedited; a copy edited while the installer ran is put back and reported as a conflict, and the installer exits `1` with gh-wait itself installed.
 - **none**: `--skill=none` installs no skill. Without a terminal, `ask` behaves as `none` and says so.
 ## Upgrade
 

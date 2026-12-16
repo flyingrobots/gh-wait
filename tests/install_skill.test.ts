@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  failingMv,
   fakeTool,
   installer,
   sandbox,
@@ -103,6 +104,55 @@ it("keeps an earlier copy that is edited while the installer builds", () => {
     );
     expect(readdirSync(claude)).toEqual(["gh-wait"]);
     expect(existsSync(join(s.prefix, ".gh-wait-runtime"))).toBe(true);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("prints where the parked earlier copy is when neither the new nor the old copy can be moved into place", () => {
+  const s = sandbox();
+  failingMv(s.fakebin);
+  try {
+    const claude = join(s.home, ".claude/skills");
+    olderCopy(claude);
+    const r = s.run(["--skill=copy"], installer, {
+      MV_FAIL: "*/.gh-wait-skill.*|*/.gh-wait-skill-old.*/prev",
+    });
+    expect(r.status).toBe(1);
+    expect(r.err).not.toContain("was restored");
+    const m = r.err.match(/previous copy is preserved at (\S+)/);
+    expect(m).not.toBeNull();
+    expect(m?.[1]).toStartWith(join(claude, ".gh-wait-skill-old."));
+    expect(readFileSync(join(m?.[1] ?? "", "SKILL.md"), "utf8")).toBe(
+      "older skill\n",
+    );
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("prints where an edited earlier copy is when it cannot be put back", () => {
+  const s = sandbox();
+  failingMv(s.fakebin);
+  try {
+    const claude = join(s.home, ".claude/skills");
+    const dest = olderCopy(claude);
+    fakeTool(s.fakebin, "bun", [
+      "#!/bin/bash",
+      'if [[ "$1" == build ]]; then printf "edited during build\\n" >> "$EDIT_DURING_BUILD"; fi',
+      'exec "$REAL_BUN" "$@"',
+    ]);
+    const r = s.run(["--skill=copy"], installer, {
+      EDIT_DURING_BUILD: join(dest, "SKILL.md"),
+      REAL_BUN: process.execPath,
+      MV_FAIL: "*/.gh-wait-skill-old.*/prev",
+    });
+    expect(r.status).toBe(1);
+    const m = r.err.match(/previous copy is preserved at (\S+)/);
+    expect(m).not.toBeNull();
+    expect(readFileSync(join(m?.[1] ?? "", "SKILL.md"), "utf8")).toStartWith(
+      "older skill\nedited during build\n",
+    );
   } finally {
     s.done();
   }

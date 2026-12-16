@@ -168,7 +168,7 @@ if [[ ! -f "$PV_ROOT/packages/parley-vous/package.json" ]]; then
 fi
 if [[ ! -d "$PV_ROOT/node_modules" ]]; then
   echo "[install] installing Parley-vous dependencies in $PV_ROOT"
-  (cd "$PV_ROOT" && bun install --frozen-lockfile)
+  (cd "$PV_ROOT" && bun install --frozen-lockfile </dev/null)
 fi
 
 if [[ "$PREFIX" == "/" || "$PREFIX" == "$HOME_DIR" || "$HOME_DIR" == "$PREFIX/"* ]]; then
@@ -244,11 +244,11 @@ cleanup() {
 trap cleanup EXIT
 
 echo "[install] building from $REPO_DIR"
-(cd "$REPO_DIR" && bun install --frozen-lockfile >/dev/null)
+(cd "$REPO_DIR" && bun install --frozen-lockfile </dev/null >/dev/null)
 mkdir -p "$STAGE/bin" "$STAGE/skills"
 (cd "$REPO_DIR" &&
-  bun build --compile src/main.ts --outfile "$STAGE/bin/gh-wait" >/dev/null &&
-  bun build --compile src/view/main.ts --outfile "$STAGE/bin/gh-wait-view" >/dev/null)
+  bun build --compile src/main.ts --outfile "$STAGE/bin/gh-wait" </dev/null >/dev/null &&
+  bun build --compile src/view/main.ts --outfile "$STAGE/bin/gh-wait-view" </dev/null >/dev/null)
 cp -R "$REPO_DIR/skills/gh-wait" "$STAGE/skills/gh-wait"
 
 # Smoke-test the staged binaries from a scratch directory, with receipts and
@@ -256,7 +256,7 @@ cp -R "$REPO_DIR/skills/gh-wait" "$STAGE/skills/gh-wait"
 SCRATCH="$STAGE/.scratch"
 mkdir -p "$SCRATCH"
 first_line() {
-  (cd "$SCRATCH" && env XDG_STATE_HOME="$SCRATCH" PARLEY_VOUS_HISTORY="$SCRATCH/history" "$@" 2>/dev/null | head -n 1) || true
+  (cd "$SCRATCH" && env XDG_STATE_HOME="$SCRATCH" PARLEY_VOUS_HISTORY="$SCRATCH/history" "$@" </dev/null 2>/dev/null | head -n 1) || true
 }
 [[ "$(first_line "$STAGE/bin/gh-wait" --help)" == *'"tool":"gh-wait"'* ]] ||
   die "the built gh-wait did not identify itself; nothing was installed"

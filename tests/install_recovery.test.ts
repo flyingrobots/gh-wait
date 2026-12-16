@@ -130,8 +130,12 @@ it("with --replace-runtime, restores or preserves the replaced directory when th
     expect(readdirSync(populated)).toEqual(["keep"]);
     const both = run(`${stage}|*/populated.backup-*`);
     expect(both.status).toBe(1);
-    const m = both.err.match(/previous directory is preserved at (\S+)/);
+    const m = both.err.match(
+      /previous directory is preserved at (\S+); to restore it run: mv '([^']+)' '([^']+)'/,
+    );
     expect(m).not.toBeNull();
+    expect(m?.[2]).toBe(m?.[1]);
+    expect(m?.[3]).toBe(populated);
     expect(readdirSync(m?.[1] ?? "")).toEqual(["keep"]);
     expect(existsSync(populated)).toBe(false);
     expect(s.run(["--skill=none", "--prefix", populated]).status).toBe(0);

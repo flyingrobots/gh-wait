@@ -416,7 +416,7 @@ case "$PREFIX_STATUS" in
       if mv "$BACKUP" "$PREFIX"; then
         die "could not move the new runtime into $PREFIX; the previous directory was restored"
       fi
-      echo "install.sh: the previous directory is preserved at $BACKUP" >&2
+      echo "install.sh: the previous directory is preserved at $BACKUP; to restore it run: mv '$BACKUP' '$PREFIX'" >&2
       die "could not move the new runtime into $PREFIX, nor move the previous directory back"
     fi
     echo "[install] moved the previous $PREFIX aside to $BACKUP"

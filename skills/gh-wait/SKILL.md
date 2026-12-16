@@ -54,7 +54,7 @@ Use the login as that prints it; gh-wait ignores case when matching, but every o
 
 ## Run it in the background
 
-A wait can last many minutes. Start gh-wait as a background command and wait for its completion notification; do not poll its output or re-run it on a timer. Its exit status is the answer, and the last line is the terminal observation.
+A wait can last many minutes. Start gh-wait as a background command and wait for its completion notification; do not poll its output or re-run it on a timer. Its exit status is the answer. In JSON output the terminal observation is the last record with `"event": "result"`; an `end` record follows it. With `--human`, the last line is the terminal observation.
 
 ## Read the result
 

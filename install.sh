@@ -86,10 +86,11 @@ esac
 # Resolve a path to an absolute, physical one, even when its tail does not
 # exist yet: the deepest existing ancestor is resolved with cd -P. The missing
 # tail cannot contain symlinks, so its . and .. components are collapsed
-# lexically, a leading .. climbing from the resolved ancestor. Without this,
-# "$HOME/new/.." would pass the prefix checks and become $HOME once created.
+# lexically, a leading .. climbing from the resolved ancestor, and the result is
+# resolved again. Without this, "$HOME/new/.." would pass the prefix checks
+# and become $HOME once created.
 canonicalize() {
-  local p="$1" tail="" part out=() parts=()
+  local p="$1" tail="" part out=() parts=() climbed=0
   case "$p" in
     "~") p="$HOME" ;;
     \~/*) p="$HOME/${p:2}" ;;
@@ -111,6 +112,7 @@ canonicalize() {
     case "$part" in
       "" | .) ;;
       ..)
+        climbed=1
         if [[ ${#out[@]} -gt 0 ]]; then
           unset 'out[${#out[@]}-1]'
         else
@@ -121,6 +123,13 @@ canonicalize() {
     esac
   done
   for part in ${out[@]+"${out[@]}"}; do p="${p%/}/$part"; done
+  # A collapsed .. can lead back into existing directories, including
+  # symlinks ("$HOME/new/../alias/x"), so resolve the result once more. It
+  # holds no .. now, so this recursion runs at most once.
+  if [[ "$climbed" -eq 1 ]]; then
+    canonicalize "$p"
+    return
+  fi
   printf '%s\n' "$p"
 }
 

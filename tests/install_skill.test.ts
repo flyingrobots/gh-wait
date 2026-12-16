@@ -218,3 +218,23 @@ it("refuses a skill destination that overlaps the bin directory, before writing"
     s.done();
   }
 }, 120000);
+
+it("resolves a symlink reached through .. before comparing the prefix with skill destinations", () => {
+  const s = sandbox();
+  try {
+    const claude = join(s.home, ".claude/skills");
+    mkdirSync(claude, { recursive: true });
+    symlinkSync(claude, join(s.home, "alias"));
+    // A template string: join() would normalize the .. away.
+    const r = s.run([
+      "--skill=copy",
+      "--prefix",
+      `${s.home}/new/../alias/gh-wait`,
+    ]);
+    expect(r.status).toBe(1);
+    expect(r.err).toContain("overlaps --prefix");
+    expect(readdirSync(claude)).toEqual([]);
+  } finally {
+    s.done();
+  }
+}, 120000);

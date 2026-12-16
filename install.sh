@@ -566,6 +566,10 @@ copy_skill() {
         mv "$parked/prev" "$dest" ||
           die "$dest was edited during the install and could not be moved back; the previous copy is preserved at $parked/prev"
         rmdir "$parked"
+        # The new copy was never used; drop it before the next directory
+        # reuses SKILL_STAGE.
+        rm -rf "$SKILL_STAGE"
+        SKILL_STAGE=""
         echo "install.sh: skill conflict: $dest was edited during the install; kept it (pass --force-skill to move it aside)" >&2
         SKILL_CONFLICTS=$((SKILL_CONFLICTS + 1))
         return 0

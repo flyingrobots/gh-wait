@@ -177,3 +177,27 @@ it("refuses a skill destination that overlaps the runtime prefix, before writing
     s.done();
   }
 }, 120000);
+
+it("removes the unused skill stage when an edited copy is kept, even when another directory follows", () => {
+  const s = sandbox();
+  try {
+    const claude = join(s.home, ".claude/skills");
+    const codex = join(s.home, ".codex/skills");
+    const dest = olderCopy(claude);
+    mkdirSync(codex, { recursive: true });
+    fakeTool(s.fakebin, "bun", [
+      "#!/bin/bash",
+      'if [[ "$1" == build ]]; then printf "edited during build\\n" >> "$EDIT_DURING_BUILD"; fi',
+      'exec "$REAL_BUN" "$@"',
+    ]);
+    const r = s.run(["--skill=copy"], installer, {
+      EDIT_DURING_BUILD: join(dest, "SKILL.md"),
+      REAL_BUN: process.execPath,
+    });
+    expect(r.status).toBe(1);
+    expect(readdirSync(claude)).toEqual(["gh-wait"]);
+    expect(readdirSync(codex)).toEqual(["gh-wait"]);
+  } finally {
+    s.done();
+  }
+}, 120000);

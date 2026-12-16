@@ -83,16 +83,19 @@ export function fakeTool(fakebin: string, name: string, lines: string[]) {
 /**
  * The skill digest exactly as install.sh computes it: its own sha256 and
  * skill_digest functions are extracted and run, so the test follows any
- * change to the digest format.
+ * change to the digest format. It runs under /bin/bash, the shell install.sh
+ * gets in the sandbox, and passes the sed script as an argument: bash 3.2
+ * brace-expands a {…,…} inside nested quotes in "$(…)", which mangled it.
  */
 export function skillDigest(dir: string) {
   const p = Bun.spawnSync([
-    "bash",
+    "/bin/bash",
     "-c",
-    'set -e; eval "$(sed -n "/^sha256() {/,/^}/p;/^skill_digest() {/,/^}/p" "$1")"; SKILL_MARKER_NAME=.gh-wait-skill; skill_digest "$2"',
+    'set -e; eval "$(sed -n "$3" "$1")"; SKILL_MARKER_NAME=.gh-wait-skill; skill_digest "$2"',
     "_",
     installer,
     dir,
+    "/^sha256() {/,/^}/p;/^skill_digest() {/,/^}/p",
   ]);
   if (p.exitCode !== 0) throw Error(p.stderr.toString());
   return p.stdout.toString().trim();

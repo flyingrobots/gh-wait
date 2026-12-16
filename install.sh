@@ -84,9 +84,12 @@ case "$SKILL_MODE" in
 esac
 
 # Resolve a path to an absolute, physical one, even when its tail does not
-# exist yet: the deepest existing ancestor is resolved with cd -P.
+# exist yet: the deepest existing ancestor is resolved with cd -P. The missing
+# tail cannot contain symlinks, so its . and .. components are collapsed
+# lexically, a leading .. climbing from the resolved ancestor. Without this,
+# "$HOME/new/.." would pass the prefix checks and become $HOME once created.
 canonicalize() {
-  local p="$1" tail=""
+  local p="$1" tail="" part out=() parts=()
   case "$p" in
     "~") p="$HOME" ;;
     \~/*) p="$HOME/${p:2}" ;;
@@ -103,8 +106,22 @@ canonicalize() {
     p="$(dirname "$p")"
   done
   p="$(cd -P "$p" && pwd)"
-  [[ "$p" == "/" && -n "$tail" ]] && p=""
-  printf '%s%s\n' "$p" "$tail"
+  IFS=/ read -r -a parts <<<"${tail#/}"
+  for part in ${parts[@]+"${parts[@]}"}; do
+    case "$part" in
+      "" | .) ;;
+      ..)
+        if [[ ${#out[@]} -gt 0 ]]; then
+          unset 'out[${#out[@]}-1]'
+        else
+          p="$(dirname "$p")"
+        fi
+        ;;
+      *) out+=("$part") ;;
+    esac
+  done
+  for part in ${out[@]+"${out[@]}"}; do p="${p%/}/$part"; done
+  printf '%s\n' "$p"
 }
 
 is_tty() { [[ -t 0 ]]; }
@@ -131,13 +148,37 @@ sha256() {
   fi
 }
 
-# A content digest of a skill directory, excluding the installer's marker.
+# A digest of a skill directory's files and symbolic links (with their
+# targets), excluding the installer's marker, so adding a link counts as an edit.
 skill_digest() {
   (
     cd "$1"
-    find . -type f ! -name "$SKILL_MARKER_NAME" -print | LC_ALL=C sort |
-      while IFS= read -r f; do printf '%s %s\n' "$f" "$(sha256 <"$f")"; done
+    find . \( -type f -o -type l \) ! -name "$SKILL_MARKER_NAME" -print | LC_ALL=C sort |
+      while IFS= read -r f; do
+        if [[ -L "$f" ]]; then
+          printf 'link %s %s\n' "$f" "$(readlink "$f")"
+        else
+          printf 'file %s %s\n' "$f" "$(sha256 <"$f")"
+        fi
+      done
   ) | sha256
+}
+
+# True for a real directory holding an earlier copy from this installer whose
+# content still matches the digest recorded in its marker.
+is_unedited_copy() {
+  [[ -d "$1" && ! -L "$1" && -f "$1/$SKILL_MARKER_NAME" ]] &&
+    [[ "$(cat "$1/$SKILL_MARKER_NAME")" == "$(skill_digest "$1")" ]]
+}
+
+# A unique, unused backup path for $1. mktemp reserves the name atomically and
+# the placeholder is removed just before the move, so two installers started
+# in the same second never pick the same backup.
+backup_path() {
+  local p
+  p="$(mktemp -d "$1.backup-$STAMP.XXXXXX")"
+  rmdir "$p"
+  printf '%s\n' "$p"
 }
 
 # Canonicalizing resolves a symlinked prefix, so refuse one before that.
@@ -243,11 +284,18 @@ if [[ "$SKILL_MODE" == "ask" ]] && ! is_tty; then
   SKILL_MODE="none"
 fi
 
+# The detected skills directories as physical paths, each once: two names for
+# one directory (one a symlink to the other) would otherwise both be planned
+# as fresh installs, and the second move would nest inside the first copy.
 skill_dirs() {
-  local d
+  local d real nl=$'\n' seen=$'\n'
   for d in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.agents/skills" \
     "$HOME/.gemini/skills" "$HOME/.cursor/skills" "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills"; do
-    [[ -d "$d" ]] && printf '%s\n' "$d"
+    [[ -d "$d" ]] || continue
+    real="$(cd -P "$d" && pwd)"
+    [[ "$seen" == *"$nl$real$nl"* ]] && continue
+    seen="$seen$real$nl"
+    printf '%s\n' "$real"
   done
   return 0
 }
@@ -305,8 +353,7 @@ for d in ${COPY_DIRS[@]+"${COPY_DIRS[@]}"}; do
     action="install"
   elif [[ -d "$dest" && ! -L "$dest" && "$(skill_digest "$dest")" == "$SKILL_DIGEST" ]]; then
     action="current"
-  elif [[ -d "$dest" && ! -L "$dest" && -f "$dest/$SKILL_MARKER_NAME" &&
-    "$(cat "$dest/$SKILL_MARKER_NAME")" == "$(skill_digest "$dest")" ]]; then
+  elif is_unedited_copy "$dest"; then
     action="upgrade"
   elif [[ "$FORCE_SKILL" -eq 1 ]]; then
     action="backup"
@@ -441,7 +488,7 @@ case "$PREFIX_STATUS" in
     fi
     ;;
   backup)
-    BACKUP="$PREFIX.backup-$STAMP"
+    BACKUP="$(backup_path "$PREFIX")"
     mv "$PREFIX" "$BACKUP" || die "could not move $PREFIX aside; it was left in place"
     if ! mv "$STAGE" "$PREFIX"; then
       if mv "$BACKUP" "$PREFIX"; then
@@ -467,7 +514,7 @@ for name in "${BINARIES[@]}"; do
   link="$BIN_DIR/$name"
   for b in ${BIN_BACKUPS[@]+"${BIN_BACKUPS[@]}"}; do
     [[ "$b" == "$name" ]] || continue
-    backup="$link.backup-$STAMP"
+    backup="$(backup_path "$link")"
     mv "$link" "$backup"
     echo "[install] moved the previous $link aside to $backup"
   done
@@ -502,9 +549,32 @@ copy_skill() {
   cp -R "$SKILL_SRC/." "$SKILL_STAGE/"
   printf '%s\n' "$(skill_digest "$SKILL_STAGE")" >"$SKILL_STAGE/$SKILL_MARKER_NAME"
   case "$action" in
-    upgrade) rm -rf "$dest" ;;
+    upgrade)
+      # The copy was unedited at the preflight check, but the build ran since.
+      # Park it, move the new copy in, and delete the parked copy only if it
+      # is still unedited; otherwise put it back and report a conflict.
+      local parked
+      parked="$(mktemp -d "$dir/.gh-wait-skill-old.XXXXXX")"
+      mv "$dest" "$parked/prev"
+      if ! mv "$SKILL_STAGE" "$dest"; then
+        mv "$parked/prev" "$dest" && rmdir "$parked"
+        die "could not move the new skill into $dest; the previous copy was restored"
+      fi
+      SKILL_STAGE=""
+      if is_unedited_copy "$parked/prev"; then
+        rm -rf "$parked"
+        echo "[skill] gh-wait -> $dest"
+      else
+        rm -rf "$dest"
+        mv "$parked/prev" "$dest"
+        rmdir "$parked"
+        echo "install.sh: skill conflict: $dest was edited during the install; kept it (pass --force-skill to move it aside)" >&2
+        SKILL_CONFLICTS=$((SKILL_CONFLICTS + 1))
+      fi
+      return 0
+      ;;
     backup)
-      backup="$dest.backup-$STAMP"
+      backup="$(backup_path "$dest")"
       mv "$dest" "$backup"
       echo "[skill] moved the previous $dest aside to $backup"
       ;;
@@ -521,6 +591,10 @@ if [[ "$SKILL_MODE" == "agent-hub" ]]; then
   [[ "$FORCE_SKILL" -eq 1 ]] && args+=(--force-skill)
   "$AGENT_HUB" "${args[@]}" || die "sync-agents failed to install the skill from $SKILL_SRC; gh-wait itself is installed"
 fi
+SKILL_CONFLICTS=0
 for i in ${COPY_DIRS[@]+"${!COPY_DIRS[@]}"}; do
   copy_skill "${COPY_DIRS[$i]}" "${COPY_ACTIONS[$i]}"
 done
+if [[ "$SKILL_CONFLICTS" -gt 0 ]]; then
+  die "$SKILL_CONFLICTS skill conflict(s) found while copying; gh-wait itself is installed"
+fi

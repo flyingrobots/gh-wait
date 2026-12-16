@@ -201,3 +201,20 @@ it("removes the unused skill stage when an edited copy is kept, even when anothe
     s.done();
   }
 }, 120000);
+
+it("refuses a skill destination that overlaps the bin directory, before writing", () => {
+  const s = sandbox();
+  try {
+    const claude = join(s.home, ".claude/skills");
+    mkdirSync(claude, { recursive: true });
+    for (const bin of [join(claude, "gh-wait/bin"), claude]) {
+      const r = s.run(["--skill=copy", "--bin-dir", bin]);
+      expect(r.status).toBe(1);
+      expect(r.err).toContain("overlaps --bin-dir");
+    }
+    expect(readdirSync(claude)).toEqual([]);
+    expect(existsSync(s.prefix)).toBe(false);
+  } finally {
+    s.done();
+  }
+}, 120000);

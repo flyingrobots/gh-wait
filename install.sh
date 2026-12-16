@@ -354,6 +354,11 @@ for d in ${COPY_DIRS[@]+"${COPY_DIRS[@]}"}; do
   if [[ "$dest" == "$PREFIX" || "$dest" == "$PREFIX/"* || "$PREFIX" == "$dest/"* ]]; then
     die "refusing to copy the skill into $dest, which overlaps --prefix $PREFIX"
   fi
+  # Likewise the bin directory and its links are created before the skill
+  # copy; this also covers a link path equal to the destination.
+  if [[ "$dest" == "$BIN_DIR" || "$dest" == "$BIN_DIR/"* || "$BIN_DIR" == "$dest/"* ]]; then
+    die "refusing to copy the skill into $dest, which overlaps --bin-dir $BIN_DIR"
+  fi
   if [[ ! -e "$dest" && ! -L "$dest" ]]; then
     action="install"
   elif [[ -d "$dest" && ! -L "$dest" && "$(skill_digest "$dest")" == "$SKILL_DIGEST" ]]; then

@@ -61,7 +61,7 @@ Place the URL immediately after the command. Use `https://github.com/OWNER/REPO/
 | --- | --- |
 | `--head SHA` | Required 40 hexadecimal digits. The waiter normalizes the hash to lowercase. |
 | `--by LOGIN` | Required only for `review`. Starts with a letter or digit, accepts letters, digits and hyphens, and permits a final `[bot]`. Matching ignores case. |
-| `--expect NAME` | Only for `checks`. Repeat once per check name, which must be unique, one line and at most 255 characters. See [expect named checks](#expect-named-checks). |
+| `--expect NAME` | Only for `checks`. Repeat once per check name, which must be unique, one line, at most 255 characters, without surrounding spaces, and not start with `--`. See [expect named checks](#expect-named-checks). |
 | `--timeout SECONDS` | Decimal integer from 1 to 86400 without leading zeros. Defaults to 1800. |
 | `--human` or `--humanize` | Show a summary instead of newline-delimited JSON on the terminal. |
 | `--help`, `-h` or `--schema` | Ask the Parley-vous writer for command or schema information. |

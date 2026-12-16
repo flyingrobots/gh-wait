@@ -213,6 +213,9 @@ describe("named checks expected on the pinned revision", () => {
       [...args, "--expect", "ci", "--expect", "ci"],
       [...args, "--expect", "line\nbreak"],
       [...args, "--expect", "x".repeat(256)],
+      [...args, "--expect", "--by", "--expect", "ci"],
+      [...args, "--expect", " ci"],
+      [...args, "--expect", "ci "],
     ])
       expect(() => parse("checks", bad)).toThrow();
     expect(() =>

@@ -72,7 +72,7 @@ The installer refuses, and writes nothing, when:
 - the prefix is a populated directory without a valid `.gh-wait-runtime` marker, unless you pass `--replace-runtime`;
 - a bin path holds a directory, or a file or link that does not point into a gh-wait runtime, unless you pass `--replace-bin` (a directory is never replaced);
 - `--skill=agent-hub` is requested but agent-hub is not installed;
-- a chosen skill destination (`SKILLS_DIR/gh-wait`) is the prefix, is inside it, or contains it;
+- a chosen skill destination (`SKILLS_DIR/gh-wait`) is the prefix or the bin directory, is inside either, or contains either;
 - a chosen skills directory is not writable, or holds a `gh-wait` entry that differs from this skill and is not an unedited earlier copy, unless you pass `--force-skill`.
 
 agent-hub applies its own conflict rules when `sync-agents` runs, which happens after the binaries are installed; if it fails, gh-wait stays installed and the installer exits `1`.
@@ -89,11 +89,15 @@ Replacing an existing runtime takes two moves, so the install is not atomic:
 | Step 1 fails | The previous runtime stays in the prefix. The installer says it was left in place. |
 | Step 2 fails | The installer moves the previous runtime back and says it was restored. |
 | Step 2 fails and moving back also fails | The previous runtime is kept where step 1 put it, never deleted, and the installer prints its path and the command to restore it, such as `mv '/home/you/.gh-wait-old.Ab12Cd/prev' '/home/you/.gh-wait'`. The prefix is absent, so the links dangle. |
-| On upgrade, both steps succeed but linking fails | The new runtime is in the prefix. The previous runtime is kept in `.gh-wait-old.*/prev`, and the installer prints its path. Re-run the installer to create the links, then delete that directory. |
+| On upgrade, both steps succeed but linking fails | The new runtime is in the prefix. The previous runtime is kept in `.gh-wait-old.*/prev`, and the installer prints its path but no restore command. |
 
 _Table 3. The previous runtime is deleted only after the new one is in place and both links point at it._
 
-To recover from the last row, either run the printed `mv` command to put the previous runtime back, or run `./install.sh` again: with the prefix absent it installs normally and reports any `.gh-wait-old.*/prev` it finds. Delete that directory once the new install works. Recovery from injected move failures is tested. Signal interruption, SIGKILL and power-loss recovery remain unverified. The installation protocol does not claim crash durability.
+When step 2 and the move back both fail, either run the printed `mv` command to put the previous runtime back, or run `./install.sh` again: with the prefix absent it installs normally and reports any `.gh-wait-old.*/prev` it finds. Delete that directory once the new install works.
+
+When linking fails after both steps, the prefix holds the new runtime and no restore command is printed. Run `./install.sh` again to create the links, and delete the printed `.gh-wait-old.*` directory only after `gh-wait` and `gh-wait-view` run.
+
+Recovery from injected move failures is tested. Signal interruption, SIGKILL and power-loss recovery remain unverified. The installation protocol does not claim crash durability.
 
 ## The agent skill
 

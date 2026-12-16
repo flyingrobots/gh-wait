@@ -9,10 +9,15 @@ const common = {
 const check = z.discriminatedUnion("__typename", [
   z.object({
     __typename: z.literal("CheckRun"),
+    name: z.string(),
     status: z.string(),
     conclusion: z.string().nullable(),
   }),
-  z.object({ __typename: z.literal("StatusContext"), state: z.string() }),
+  z.object({
+    __typename: z.literal("StatusContext"),
+    context: z.string(),
+    state: z.string(),
+  }),
 ]);
 const roll = z.object({
   contexts: z.object({ totalCount: z.number().int(), nodes: z.array(check) }),
@@ -91,12 +96,17 @@ export function decode(t: Target, input: unknown): Snapshot {
       for (const c of data.nodes)
         result.checks.push(
           c.__typename === "CheckRun"
-            ? c.status === "COMPLETED" && c.conclusion
-              ? c.conclusion
-              : "PENDING"
-            : c.state === "EXPECTED"
-              ? "PENDING"
-              : c.state,
+            ? {
+                name: c.name,
+                state:
+                  c.status === "COMPLETED" && c.conclusion
+                    ? c.conclusion
+                    : "PENDING",
+              }
+            : {
+                name: c.context,
+                state: c.state === "EXPECTED" ? "PENDING" : c.state,
+              },
         );
     }
   }
@@ -110,7 +120,7 @@ export function decode(t: Target, input: unknown): Snapshot {
 export async function inspect(t: Target, signal: AbortSignal) {
   const fields = t.by
     ? "reviews(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{state author{login} commit{oid}}}"
-    : "commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{status conclusion} ... on StatusContext{state}}}}}}}";
+    : "commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}";
   const query =
     "query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){headRefOid state " +
     fields +

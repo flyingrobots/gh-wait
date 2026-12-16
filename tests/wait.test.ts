@@ -1,28 +1,31 @@
 import { describe, expect, it } from "bun:test";
-import { decide, parse, type Snapshot } from "../src/wait.ts";
+import { decide, missing, parse, type Snapshot } from "../src/wait.ts";
 import { decode } from "../src/github.ts";
 import { listen } from "../src/listen.ts";
 const head = "a".repeat(40);
 const url = "https://github.com/flyingrobots/bijou/pull/1238";
 const args = [url, "--head", head, "--timeout", "60"];
+// Checks that all carry one name, for laws about states rather than names.
+const ci = (...states: string[]) =>
+  states.map((state) => ({ name: "ci", state }));
 const checks = parse("checks", args);
 const base: Snapshot = {
   head,
   state: "OPEN",
-  checks: ["SUCCESS"],
+  checks: ci("SUCCESS"),
   reviews: [],
 };
 describe("completion pinned to one revision", () => {
   it("waits for the whole set and refuses empty evidence", () => {
     expect(decide(checks, { ...base, checks: [] })).toBe("waiting");
-    expect(decide(checks, { ...base, checks: ["FAILURE", "PENDING"] })).toBe(
+    expect(decide(checks, { ...base, checks: ci("FAILURE", "PENDING") })).toBe(
       "waiting",
     );
-    expect(decide(checks, { ...base, checks: ["SKIPPED", "NEUTRAL"] })).toBe(
+    expect(decide(checks, { ...base, checks: ci("SKIPPED", "NEUTRAL") })).toBe(
       "no_success",
     );
     expect(
-      decide(checks, { ...base, checks: ["NEUTRAL", "SUCCESS", "SKIPPED"] }),
+      decide(checks, { ...base, checks: ci("NEUTRAL", "SUCCESS", "SKIPPED") }),
     ).toBe("passed");
   });
   it.each([
@@ -33,7 +36,7 @@ describe("completion pinned to one revision", () => {
     "FAILURE",
     "STALE",
   ])("reports %s", (failure) => {
-    expect(decide(checks, { ...base, checks: ["SUCCESS", failure] })).toBe(
+    expect(decide(checks, { ...base, checks: ci("SUCCESS", failure) })).toBe(
       "failed",
     );
   });
@@ -85,7 +88,7 @@ it("reads after attach, after reconnect, and after a change, with one final resu
     events(),
     async () => ({
       ...base,
-      checks: [seen.length < 2 ? "PENDING" : "SUCCESS"],
+      checks: ci(seen.length < 2 ? "PENDING" : "SUCCESS"),
     }),
     (_, why) => seen.push(why),
   );
@@ -119,7 +122,9 @@ it("combines pages and rejects count drift instead of claiming a partial pass", 
                     statusCheckRollup: {
                       contexts: {
                         totalCount,
-                        nodes: [{ __typename: "StatusContext", state }],
+                        nodes: [
+                          { __typename: "StatusContext", context: "ci", state },
+                        ],
                       },
                     },
                   },
@@ -133,8 +138,8 @@ it("combines pages and rejects count drift instead of claiming a partial pass", 
   }
   const first = page(2, "SUCCESS");
   expect(decode(checks, [first, page(2, "EXPECTED")]).checks).toEqual([
-    "SUCCESS",
-    "PENDING",
+    { name: "ci", state: "SUCCESS" },
+    { name: "ci", state: "PENDING" },
   ]);
   expect(() => decode(checks, [first])).toThrow();
   expect(() => decode(checks, [first, page(3, "SUCCESS")])).toThrow();
@@ -147,4 +152,114 @@ it("reattaches after a gap unless the wall deadline already passed", () => {
   expect(clockAction(0, 599999, 600000)).toBe("reattach");
   expect(clockAction(0, 600000, 600000)).toBe("timeout");
   expect(clockAction(0, 1498000, 600000)).toBe("timeout");
+});
+
+describe("named checks expected on the pinned revision", () => {
+  const expecting = parse("checks", [
+    ...args,
+    "--expect",
+    "Rust quality gates",
+    "--expect",
+    "Native macOS storage",
+  ]);
+  const run = (name: string, state: string) => ({ name, state });
+  const skippedBot = run("CodeRabbit", "SKIPPED");
+  it("keeps waiting while an expected check has not reported, whatever else finished", () => {
+    expect(decide(expecting, { ...base, checks: [skippedBot] })).toBe(
+      "waiting",
+    );
+    expect(
+      decide(expecting, {
+        ...base,
+        checks: [skippedBot, run("Rust quality gates", "SUCCESS")],
+      }),
+    ).toBe("waiting");
+    expect(
+      decide(expecting, { ...base, checks: [run("lint", "SUCCESS")] }),
+    ).toBe("waiting");
+  });
+  it("decides on the whole set once every expected check has reported", () => {
+    const both = [
+      skippedBot,
+      run("Rust quality gates", "SUCCESS"),
+      run("Native macOS storage", "SUCCESS"),
+    ];
+    expect(decide(expecting, { ...base, checks: both })).toBe("passed");
+    expect(
+      decide(expecting, {
+        ...base,
+        checks: [...both.slice(0, 2), run("Native macOS storage", "PENDING")],
+      }),
+    ).toBe("waiting");
+    expect(
+      decide(expecting, {
+        ...base,
+        checks: [...both.slice(0, 2), run("Native macOS storage", "FAILURE")],
+      }),
+    ).toBe("failed");
+  });
+  it("still answers on the reported set when nothing is expected", () => {
+    expect(decide(checks, { ...base, checks: [skippedBot] })).toBe(
+      "no_success",
+    );
+  });
+  it("counts an expected check that has not reported as pending", () => {
+    expect(missing(expecting, { ...base, checks: [skippedBot] })).toBe(2);
+    expect(missing(checks, { ...base, checks: [skippedBot] })).toBe(0);
+  });
+  it("rejects expectations that cannot name one check", () => {
+    for (const bad of [
+      [...args, "--expect", ""],
+      [...args, "--expect", "ci", "--expect", "ci"],
+      [...args, "--expect", "line\nbreak"],
+      [...args, "--expect", "x".repeat(256)],
+    ])
+      expect(() => parse("checks", bad)).toThrow();
+    expect(() =>
+      parse("review", [...args, "--by", "alice", "--expect", "ci"]),
+    ).toThrow();
+  });
+});
+it("reads each check's name from check runs and status contexts", () => {
+  const page = {
+    data: {
+      repository: {
+        pullRequest: {
+          state: "OPEN",
+          headRefOid: head,
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  oid: head,
+                  statusCheckRollup: {
+                    contexts: {
+                      totalCount: 2,
+                      nodes: [
+                        {
+                          __typename: "CheckRun",
+                          name: "Rust quality gates",
+                          status: "IN_PROGRESS",
+                          conclusion: null,
+                        },
+                        {
+                          __typename: "StatusContext",
+                          context: "CodeRabbit",
+                          state: "SUCCESS",
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    },
+  };
+  expect(decode(checks, [page]).checks).toEqual([
+    { name: "Rust quality gates", state: "PENDING" },
+    { name: "CodeRabbit", state: "SUCCESS" },
+  ]);
 });

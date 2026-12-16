@@ -82,6 +82,39 @@ it("times out without polling while idle", () => {
     rmSync(f.dir, { recursive: true });
   }
 }, 10000);
+it("waits for an expected check that registers after a bot already skipped", () => {
+  const f = fixture();
+  try {
+    const p = f.run(
+      ["checks", url, "--head", sha, "--expect", "ci", "--timeout", "4"],
+      "late",
+    );
+    const records = lines(p.stdout.toString()).filter(
+      (r) => r.event === "result",
+    );
+    expect(records.map((r) => [r.outcome, r.count, r.pending])).toEqual([
+      ["waiting", 1, 1],
+      ["passed", 2, 0],
+    ]);
+    expect(p.exitCode).toBe(0);
+  } finally {
+    rmSync(f.dir, { recursive: true });
+  }
+}, 10000);
+it("answers on the reported set when no check is expected, even before CI registers", () => {
+  const f = fixture();
+  try {
+    const p = f.run(["checks", url, "--head", sha, "--timeout", "4"], "late");
+    expect(
+      lines(p.stdout.toString())
+        .filter((r) => r.event === "result")
+        .map((r) => r.outcome),
+    ).toEqual(["no_success"]);
+    expect(p.exitCode).toBe(1);
+  } finally {
+    rmSync(f.dir, { recursive: true });
+  }
+}, 10000);
 it("reports invalid arguments using the protocol", () => {
   const f = fixture();
   try {

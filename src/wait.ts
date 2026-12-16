@@ -5,11 +5,15 @@ export type Target = {
   head: string;
   timeout: number;
   by?: string;
+  /** Check names that must report on this revision before any decision. */
+  expect?: string[];
 };
+/** One check on the revision: its name and its state or conclusion. */
+export type Check = { name: string; state: string };
 export type Snapshot = {
   head: string;
   state: "OPEN" | "CLOSED" | "MERGED";
-  checks: string[];
+  checks: Check[];
   reviews: { head: string; login: string; state: string }[];
 };
 export const exits = {
@@ -35,9 +39,17 @@ export function parse(command: string, args: string[]): Target {
   if (!url || !repo || !Number.isSafeInteger(number) || number > 2147483647)
     throw Error("Expected https://github.com/OWNER/REPO/pull/NUMBER");
   const options = new Map<string, string>();
+  const expected: string[] = [];
   for (let i = 0; i < rest.length; i += 2) {
     const key = rest[i],
       value = rest[i + 1];
+    if (key === "--expect" && value !== undefined) {
+      // A check name GitHub can report: one line, at most 255 characters.
+      if (!/^[^\p{Cc}]{1,255}$/u.test(value) || expected.includes(value))
+        throw Error("Give each --expect check name once, on one line");
+      expected.push(value);
+      continue;
+    }
     if (
       !key ||
       !value ||
@@ -61,10 +73,21 @@ export function parse(command: string, args: string[]): Target {
     timeout: Number(seconds),
   };
   const by = options.get("--by");
-  if (command === "checks" && !by) return base;
-  if (command === "review" && by && /^[a-z\d][a-z\d-]*(?:\[bot\])?$/i.test(by))
+  if (command === "checks" && !by)
+    return expected.length ? { ...base, expect: expected } : base;
+  if (
+    command === "review" &&
+    by &&
+    !expected.length &&
+    /^[a-z\d][a-z\d-]*(?:\[bot\])?$/i.test(by)
+  )
     return { ...base, by: by.toLowerCase() };
-  throw Error("Only review requires --by LOGIN");
+  throw Error("Only review requires --by LOGIN; only checks takes --expect");
+}
+/** How many expected check names have not reported on the revision yet. */
+export function missing(target: Target, s: Snapshot): number {
+  const reported = new Set(s.checks.map((c) => c.name));
+  return (target.expect ?? []).filter((name) => !reported.has(name)).length;
 }
 export function decide(target: Target, s: Snapshot): Outcome | "waiting" {
   if (s.head !== target.head) return "superseded";
@@ -78,9 +101,13 @@ export function decide(target: Target, s: Snapshot): Outcome | "waiting" {
     )
       ? "reviewed"
       : "waiting";
-  if (!s.checks.length || s.checks.some((c) => c === "PENDING"))
-    return "waiting";
-  if (s.checks.some((c) => !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c)))
+  // Right after a push, a fast app check can finish before the CI workflows
+  // register, so the reported set alone cannot show the run is complete.
+  // Named expectations close that gap.
+  if (missing(target, s)) return "waiting";
+  const states = s.checks.map((c) => c.state);
+  if (!states.length || states.includes("PENDING")) return "waiting";
+  if (states.some((c) => !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c)))
     return "failed";
-  return s.checks.includes("SUCCESS") ? "passed" : "no_success";
+  return states.includes("SUCCESS") ? "passed" : "no_success";
 }

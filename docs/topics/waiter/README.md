@@ -23,9 +23,25 @@ _Listing 1. The waiter follows the pinned revision for up to 1,800 seconds befor
 
 An empty check set or any pending check keeps the wait open. Once all checks finish, the set passes if at least one succeeded and the rest succeeded, skipped or returned neutral. The [local example](../../../README.md#try-a-check-locally) shows the output. Later checks and branch protection still need separate verification.
 
+### Expect named checks
+
+Right after a push, GitHub can report a fast app check before the CI workflows register their own. A review bot that skips at once leaves a set with one skipped check and nothing pending, so the wait ends with `no_success`. A lint that succeeds at once ends it with `passed`. Both answers describe a run that has not started.
+
+Name the checks the revision must report with `--expect`, once per check, as Listing 2 shows. The wait stays open until every named check has reported and the whole set has finished. Then the usual rules decide. A named check that has not reported counts toward `pending`. Names match GitHub's check-run name or status context exactly, including case.
+
+```sh
+bun src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \
+  --head "${HEAD_SHA:?set the full commit SHA}" \
+  --expect "Rust quality gates" --expect "Dependency policy" --human
+```
+
+_Listing 2. Two named checks must report before the waiter decides._
+
+Without `--expect`, the waiter decides on whatever set GitHub reports. A check named but never reported ends in `timeout`, so the name has to match exactly.
+
 ## Review
 
-Set `REVIEWER` to a GitHub login. Listing 2 uses the same URL and commit as Listing 1.
+Set `REVIEWER` to a GitHub login. Listing 3 uses the same URL and commit as Listing 1.
 
 ```sh
 bun src/main.ts review "${PR_URL:?set the GitHub pull request URL}" \
@@ -33,7 +49,7 @@ bun src/main.ts review "${PR_URL:?set the GitHub pull request URL}" \
   --by "${REVIEWER:?set the reviewer login}" --human
 ```
 
-_Listing 2. A matching submitted review ends the wait even when the reviewer requests changes._
+_Listing 3. A matching submitted review ends the wait even when the reviewer requests changes._
 
 A review in state `APPROVED`, `COMMENTED` or `CHANGES_REQUESTED` on that commit yields `reviewed`. Inspect the verdict and findings before deciding what to do next.
 
@@ -45,6 +61,7 @@ Place the URL immediately after the command. Use `https://github.com/OWNER/REPO/
 | --- | --- |
 | `--head SHA` | Required 40 hexadecimal digits. The waiter normalizes the hash to lowercase. |
 | `--by LOGIN` | Required only for `review`. Starts with a letter or digit, accepts letters, digits and hyphens, and permits a final `[bot]`. Matching ignores case. |
+| `--expect NAME` | Only for `checks`. Repeat once per check name, which must be unique, one line and at most 255 characters. See [expect named checks](#expect-named-checks). |
 | `--timeout SECONDS` | Decimal integer from 1 to 86400 without leading zeros. Defaults to 1800. |
 | `--human` or `--humanize` | Show a summary instead of newline-delimited JSON on the terminal. |
 | `--help`, `-h` or `--schema` | Ask the Parley-vous writer for command or schema information. |
@@ -52,7 +69,7 @@ Place the URL immediately after the command. Use `https://github.com/OWNER/REPO/
 
 _Table 1. The commit and reviewer identify the evidence to inspect. Output options change how you read it._
 
-Supply each wait option once. The writer retains up to 100 run receipts under normal retention. Set `PARLEY_VOUS_HISTORY` to the directory you want the [history viewer](../viewer/README.md) to follow.
+Supply each wait option once, except `--expect`. The writer retains up to 100 run receipts under normal retention. Set `PARLEY_VOUS_HISTORY` to the directory you want the [history viewer](../viewer/README.md) to follow.
 
 ## Resume after sleep
 
@@ -70,7 +87,7 @@ For automation, omit `--human` and read the [snapshot schema](../../../schemas/w
 | `run`, `seq`, `t` | Run identifier, sequence number and record time in Unix milliseconds. |
 | `pr`, `head`, `actual` | Requested URL and commit. The optional actual head identifies the observed revision. |
 | `trigger`, `outcome` | `attach` or `event` can report `waiting`. Read `stop` for the terminal result. |
-| `count`, `pending` | Number of observed checks or reviews and number of pending checks. Review counts include other accounts and revisions. |
+| `count`, `pending` | Number of observed checks or reviews, and number of pending checks, including expected checks that have not reported. Review counts include other accounts and revisions. |
 
 _Table 2. Match the run and revision before using the terminal result. A review count alone cannot identify the requested review._
 

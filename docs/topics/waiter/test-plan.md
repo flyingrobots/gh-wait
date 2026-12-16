@@ -22,6 +22,11 @@ Use Table 1 when changing the [waiter contract](README.md). Covered means the na
 | W-08 | Final read fails | `unavailable`, exit 2 | [reconciles once on timeout after offline](../../../tests/cli.test.ts) | Covered |
 | W-09 | Invalid URL | `startup.failed` on standard error, exit 3 | [reports invalid arguments using the protocol](../../../tests/cli.test.ts) | Covered |
 | W-10 | Pending check followed by success | Schema-valid records, `waiting` then `passed` and exit 0 | [observes a pending check and wakes on a suite event, leaving a real stream and receipt](../../../tests/cli.test.ts) | Covered |
+| W-11 | An expected check has not reported, though other checks finished or succeeded | `waiting`, counted in `pending` | [keeps waiting while an expected check has not reported, whatever else finished](../../../tests/wait.test.ts) and [counts an expected check that has not reported as pending](../../../tests/wait.test.ts) | Covered |
+| W-12 | Every expected check reported | The whole set decides: `passed`, `waiting` or `failed` | [decides on the whole set once every expected check has reported](../../../tests/wait.test.ts) | Covered |
+| W-13 | A bot skips at once, then CI registers and succeeds | With `--expect ci`: `waiting` then `passed`, exit 0. Without: `no_success`, exit 1 | [waits for an expected check that registers after a bot already skipped](../../../tests/cli.test.ts) and [answers on the reported set when no check is expected, even before CI registers](../../../tests/cli.test.ts) | Covered |
+| W-14 | Empty, repeated, multi-line or over-long `--expect`, or `--expect` with `review` | Startup refusal | [rejects expectations that cannot name one check](../../../tests/wait.test.ts) | Covered |
+| W-15 | Check-run and status-context names | Decoded as each check's name | [reads each check's name from check runs and status contexts](../../../tests/wait.test.ts) | Covered |
 
 _Table 1. The timer decision in W-07 starts reconciliation. W-08 shows why a final read can change the terminal outcome._
 

@@ -4,6 +4,7 @@ import schema from "../schemas/wait.json";
 import {
   parse,
   decide,
+  missing,
   exits,
   type Target,
   type Outcome,
@@ -29,7 +30,7 @@ const tool = defineTool({
   version: "0.1.0",
   commands: {
     checks: command(
-      "Wait for all reported checks. checks URL --head SHA [--timeout SECONDS]",
+      "Wait for all reported checks, and for each --expect NAME to report. checks URL --head SHA [--expect NAME]... [--timeout SECONDS]",
     ),
     review: command(
       "Wait for a submitted review on this commit. review URL --head SHA --by LOGIN [--timeout SECONDS]",
@@ -46,7 +47,11 @@ async function wait(run: Run, target: Target) {
   let last: Snapshot | undefined;
   const publish = (outcome: Outcome | "waiting", trigger: Trigger | "stop") => {
     const count = (target.by ? last?.reviews : last?.checks)?.length ?? 0;
-    const pending = last?.checks.filter((c) => c === "PENDING").length ?? 0;
+    // An expected check that has not reported yet is pending too.
+    const pending = last
+      ? last.checks.filter((c) => c.state === "PENDING").length +
+        missing(target, last)
+      : 0;
     run.result(
       {
         event: "result",

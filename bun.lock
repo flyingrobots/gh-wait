@@ -8,7 +8,10 @@
         "@flyingrobots/bijou": "7.2.0",
         "@flyingrobots/bijou-node": "7.2.0",
         "@flyingrobots/bijou-tui": "7.2.0",
-        "parley-vous": "file:../parley-vous/packages/parley-vous",
+        "@flyingrobots/secret-shapes": "0.1.0",
+        "ajv": "^8.17.1",
+        "ajv-formats": "^3.0.1",
+        "parley-vous": "github:flyingrobots/parley-vous#e540b3217ae5bfba3bd0b7ad5826879e1b471ee4",
         "zod": "4",
       },
       "devDependencies": {
@@ -51,7 +54,7 @@
 
     "oled-font-5x7": ["oled-font-5x7@1.0.3", "", {}, "sha512-l25WvKft8CgXYxtaqKdYrAS1P91rnUUUIiOXojAOvjNCsfFzIl1aEsE2JuaRgMh1Euo7slm5lX0w+1qNkL8PpQ=="],
 
-    "parley-vous": ["parley-vous@file:../parley-vous/packages/parley-vous", { "dependencies": { "@flyingrobots/secret-shapes": "0.1.0", "ajv": "^8.17.1", "ajv-formats": "^3.0.1" } }],
+    "parley-vous": ["parley@github:flyingrobots/parley-vous#e540b32", {}, "flyingrobots-parley-vous-e540b32", "sha512-QmAv414N2Q035qsZs8N/Ja9tqFD2XPOF07BiCsxfeG4UCgWzy7hHzSlGxrmFHHmM3lio/rJPgbg3oacRv+ltQg=="],
 
     "prettier": ["prettier@3.10.2", "", { "bin": { "prettier": "bin/prettier.cjs" } }, "sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ=="],
 

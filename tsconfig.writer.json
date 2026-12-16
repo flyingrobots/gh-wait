@@ -1,5 +1,5 @@
 {
  "extends":"./tsconfig.json",
- "compilerOptions":{"rootDir":"node_modules/parley-vous/src","outDir":".types","noEmit":false,"declaration":true,"emitDeclarationOnly":true,"exactOptionalPropertyTypes":false},
- "include":["node_modules/parley-vous/src/write/*.ts","node_modules/parley-vous/src/*.ts"]
+ "compilerOptions":{"rootDir":"node_modules/parley-vous/packages/parley-vous/src","outDir":".types","noEmit":false,"declaration":true,"emitDeclarationOnly":true,"exactOptionalPropertyTypes":false},
+ "include":["node_modules/parley-vous/packages/parley-vous/src/write/*.ts","node_modules/parley-vous/packages/parley-vous/src/*.ts"]
 }

@@ -10,6 +10,8 @@ visibility: public
 
 Start with the [local check example](../README.md) to generate a run with Bun. The waiter observes one GitHub revision. The viewer reads saved files and works offline.
 
+To put standalone `gh-wait` and `gh-wait-view` commands on your PATH and add the agent skill, follow [install, upgrade and uninstall](topics/install/README.md).
+
 ## Operate a wait
 
 Use the [waiter reference](topics/waiter/README.md) to select a reviewer, handle a changed commit or interpret an exit code. If your laptop slept, check [what the final observation proves](topics/waiter/README.md#resume-after-sleep).

@@ -27,6 +27,10 @@ Use Table 1 when changing the [waiter contract](README.md). Covered means the na
 | W-13 | A bot skips at once, then CI registers and succeeds | With `--expect ci`: `waiting` then `passed`, exit 0. Without: `no_success`, exit 1 | [waits for an expected check that registers after a bot already skipped](../../../tests/cli.test.ts) and [answers on the reported set when no check is expected, even before CI registers](../../../tests/cli.test.ts) | Covered |
 | W-14 | Empty, repeated, multi-line or over-long `--expect`, or `--expect` with `review` | Startup refusal | [rejects expectations that cannot name one check](../../../tests/wait.test.ts) | Covered |
 | W-15 | Check-run and status-context names | Decoded as each check's name | [reads each check's name from check runs and status contexts](../../../tests/wait.test.ts) | Covered |
+| W-16 | Through the fake port, a bot skips and the expected check registers on the next read | `waiting` on attach with `pending` 1, then `passed`, exit 0, two reads | [waits through the adapter for an expected check that registers late](../../../tests/waiter.test.ts) | Covered |
+| W-17 | Through the fake port, the head moves | `superseded`, exit 5 | [stops as superseded when the adapter reports another head](../../../tests/waiter.test.ts) | Covered |
+| W-18 | Through the fake port, the subscription drops while pending | One final read, `disconnected` with an error record, exit 9 | [reads once more after a dropped subscription and reports it if still pending](../../../tests/waiter.test.ts) | Covered |
+| W-19 | Through the fake port, the subscription drops and the final read succeeds | `passed`, exit 0 | [lets the final read after a dropped subscription decide](../../../tests/waiter.test.ts) | Covered |
 
 _Table 1. The timer decision in W-07 starts reconciliation. W-08 shows why a final read can change the terminal outcome._
 

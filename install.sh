@@ -551,26 +551,30 @@ copy_skill() {
   case "$action" in
     upgrade)
       # The copy was unedited at the preflight check, but the build ran since.
-      # Park it, move the new copy in, and delete the parked copy only if it
-      # is still unedited; otherwise put it back and report a conflict.
+      # Park it and check it again before the new copy moves in: an edited
+      # copy goes back in place and is reported as a conflict. The parked
+      # copy is deleted only after it has been rechecked and replaced.
       local parked
       parked="$(mktemp -d "$dir/.gh-wait-skill-old.XXXXXX")"
       mv "$dest" "$parked/prev"
-      if ! mv "$SKILL_STAGE" "$dest"; then
-        mv "$parked/prev" "$dest" && rmdir "$parked"
-        die "could not move the new skill into $dest; the previous copy was restored"
-      fi
-      SKILL_STAGE=""
-      if is_unedited_copy "$parked/prev"; then
-        rm -rf "$parked"
-        echo "[skill] gh-wait -> $dest"
-      else
-        rm -rf "$dest"
-        mv "$parked/prev" "$dest"
+      if ! is_unedited_copy "$parked/prev"; then
+        mv "$parked/prev" "$dest" ||
+          die "$dest was edited during the install and could not be moved back; the previous copy is preserved at $parked/prev"
         rmdir "$parked"
         echo "install.sh: skill conflict: $dest was edited during the install; kept it (pass --force-skill to move it aside)" >&2
         SKILL_CONFLICTS=$((SKILL_CONFLICTS + 1))
+        return 0
       fi
+      if ! mv "$SKILL_STAGE" "$dest"; then
+        if mv "$parked/prev" "$dest"; then
+          rmdir "$parked"
+          die "could not move the new skill into $dest; the previous copy was restored"
+        fi
+        die "could not move the new skill into $dest, nor move the previous copy back; the previous copy is preserved at $parked/prev"
+      fi
+      SKILL_STAGE=""
+      rm -rf "$parked"
+      echo "[skill] gh-wait -> $dest"
       return 0
       ;;
     backup)

@@ -164,6 +164,31 @@ fi
 if [[ "$PREFIX" == "$REPO_DIR" || "$PREFIX" == "$REPO_DIR/"* || "$REPO_DIR" == "$PREFIX/"* ]]; then
   die "refusing --prefix $PREFIX that overlaps the source checkout $REPO_DIR"
 fi
+if [[ "$BIN_DIR" == "$PREFIX" || "$BIN_DIR" == "$PREFIX/"* ]]; then
+  die "refusing --bin-dir $BIN_DIR inside --prefix $PREFIX (the links would point at themselves)"
+fi
+for name in "${BINARIES[@]}"; do
+  if [[ "$PREFIX" == "$BIN_DIR/$name" || "$PREFIX" == "$BIN_DIR/$name/"* ]]; then
+    die "refusing --prefix $PREFIX at the link path $BIN_DIR/$name"
+  fi
+done
+
+# A directory can be created when it exists and is writable, or when its
+# nearest existing ancestor is a writable directory.
+creatable_dir() {
+  local p="$1"
+  while [[ ! -e "$p" && ! -L "$p" ]]; do p="$(dirname "$p")"; done
+  [[ -d "$p" && -w "$p" ]] && return 0
+  echo "$p"
+  return 1
+}
+if ! blocked="$(creatable_dir "$BIN_DIR")"; then
+  die "cannot create or write to the bin directory $BIN_DIR ($blocked is not a writable directory)"
+fi
+if ! blocked="$(creatable_dir "$(dirname "$PREFIX")")"; then
+  die "cannot create or write to the parent of --prefix $PREFIX ($blocked is not a writable directory)"
+fi
+
 PREFIX_STATUS="absent"
 if [[ -L "$PREFIX" || (-e "$PREFIX" && ! -d "$PREFIX") ]]; then
   die "refusing to replace a non-directory at --prefix: $PREFIX"
@@ -324,17 +349,22 @@ STAGE="$(mktemp -d "$PARENT_DIR/.gh-wait-stage.XXXXXX")"
 OLD=""
 OLD_DISPOSABLE=0
 TMP_LINK=""
+SKILL_STAGE=""
 
 preserved() {
-  echo "install.sh: the previous runtime is preserved at $1; to restore it run: mv '$1' '$PREFIX'" >&2
+  if [[ -e "$PREFIX" ]]; then
+    echo "install.sh: the new runtime is in $PREFIX but a later step failed; the previous runtime is preserved at $1; delete $(dirname "$1") once gh-wait works" >&2
+  else
+    echo "install.sh: the previous runtime is preserved at $1; to restore it run: mv '$1' '$PREFIX'" >&2
+  fi
 }
 
-# The previous runtime is deleted only after the new one is in place. On any
-# other exit, including a signal between the two moves, it is kept and its
-# location printed.
+# The previous runtime is deleted only after the new one is in place and the
+# links point at it. On any other exit it is kept and its location printed.
 cleanup() {
   [[ -n "$TMP_LINK" && -L "$TMP_LINK" ]] && rm -f "$TMP_LINK"
   [[ -n "$STAGE" && -d "$STAGE" ]] && rm -rf "$STAGE"
+  [[ -n "$SKILL_STAGE" && -d "$SKILL_STAGE" ]] && rm -rf "$SKILL_STAGE"
   if [[ -n "$OLD" && -d "$OLD" ]]; then
     if [[ "$OLD_DISPOSABLE" -eq 1 ]]; then
       rm -rf "$OLD"
@@ -385,13 +415,15 @@ cat >"$STAGE/$MARKER_NAME" <<EOF
 }
 EOF
 chmod 755 "$STAGE"
+mkdir -p "$BIN_DIR"
 
 # --- Swap the staged runtime into place. -------------------------------------
 # Two moves: the previous runtime out (into a private .gh-wait-old.* directory
 # or, with --replace-runtime, to PREFIX.backup-*), then the new one in. If the
 # second move fails, the previous runtime is moved back; if that also fails, it
 # stays where it is and its path is printed. Re-running the installer then
-# finds the prefix absent and installs normally.
+# finds the prefix absent and installs normally. A parked previous runtime is
+# deleted only after the links below succeed.
 
 case "$PREFIX_STATUS" in
   absent | empty)
@@ -407,7 +439,6 @@ case "$PREFIX_STATUS" in
       fi
       die "could not move the new runtime into $PREFIX, nor move the previous one back"
     fi
-    OLD_DISPOSABLE=1
     ;;
   backup)
     BACKUP="$PREFIX.backup-$STAMP"
@@ -430,8 +461,8 @@ for d in "$PARENT_DIR"/.gh-wait-old.*/prev; do
 done
 
 # --- Links. -------------------------------------------------------------------
+# The previous runtime stays parked until both links point at the new one.
 
-mkdir -p "$BIN_DIR"
 for name in "${BINARIES[@]}"; do
   link="$BIN_DIR/$name"
   for b in ${BIN_BACKUPS[@]+"${BIN_BACKUPS[@]}"}; do
@@ -446,6 +477,7 @@ for name in "${BINARIES[@]}"; do
   TMP_LINK=""
   echo "[install] link -> $link"
 done
+OLD_DISPOSABLE=1
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
@@ -460,14 +492,15 @@ esac
 SKILL_SRC="$PREFIX/skills/gh-wait"
 
 copy_skill() {
-  local dir="$1" action="$2" dest="$1/gh-wait" stage backup
+  local dir="$1" action="$2" dest="$1/gh-wait" backup
   if [[ "$action" == "current" ]]; then
     echo "[skill] $dest is up to date"
     return 0
   fi
-  stage="$(mktemp -d "$dir/.gh-wait-skill.XXXXXX")"
-  cp -R "$SKILL_SRC/." "$stage/"
-  printf '%s\n' "$(skill_digest "$stage")" >"$stage/$SKILL_MARKER_NAME"
+  # cleanup removes SKILL_STAGE if any step below fails.
+  SKILL_STAGE="$(mktemp -d "$dir/.gh-wait-skill.XXXXXX")"
+  cp -R "$SKILL_SRC/." "$SKILL_STAGE/"
+  printf '%s\n' "$(skill_digest "$SKILL_STAGE")" >"$SKILL_STAGE/$SKILL_MARKER_NAME"
   case "$action" in
     upgrade) rm -rf "$dest" ;;
     backup)
@@ -477,7 +510,8 @@ copy_skill() {
       ;;
     *) ;;
   esac
-  mv "$stage" "$dest"
+  mv "$SKILL_STAGE" "$dest"
+  SKILL_STAGE=""
   echo "[skill] gh-wait -> $dest"
 }
 

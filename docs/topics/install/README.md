@@ -24,13 +24,13 @@ _Listing 1. Install from a single checkout._
 
 ### The Parley-vous pin
 
-Parley-vous is not published to npm, and the writer lives in the `packages/parley-vous` folder of its repository, whose root is a private workspace. Bun cannot install a subfolder of a git repository, so gh-wait depends on the whole repository at one commit (`"parley-vous": "github:flyingrobots/parley-vous#<full SHA>"` in `package.json`), and `tsconfig.json` maps `parley-vous/write` to `packages/parley-vous/src/write/index.ts` inside it. Bun records the commit and the archive's integrity hash in `bun.lock`. Because Bun installs none of that package's own dependencies, gh-wait declares them itself with the same version specs.
+Parley-vous is not published to npm, and the writer lives in the `packages/parley-vous` folder of its repository, whose root is a private workspace. Bun cannot install a subfolder of a git repository, so gh-wait depends on the whole repository at one commit (`"parley-vous": "github:flyingrobots/parley-vous#<full SHA>"` in `package.json`), and `tsconfig.json` maps `parley-vous/write` to `packages/parley-vous/src/write/index.ts` inside it. Bun records the commit and the archive's integrity hash in `bun.lock`. The hash guarantees exact bytes when Bun downloads the archive; Bun does not re-check a copy already in its cache, so clear a cache you do not trust (for example with `bun pm cache rm`) before an install meant to verify the pin. Because Bun installs none of that package's own dependencies, gh-wait declares them itself with the same version specs.
 
 To move to a newer Parley-vous commit:
 
 1. Replace the SHA in the `parley-vous` entry of `package.json` with the new full commit SHA.
 2. Copy the `dependencies` of `packages/parley-vous/package.json` at that commit into gh-wait's `dependencies`, with the same specs.
-3. Run `bun install` to update `bun.lock`, then `bun test` and `bun run check`. `tests/dependency_pin.test.ts` fails if the pin is not a full SHA, if `bun.lock` disagrees with `package.json`, if `parley-vous/write` does not resolve into the pinned package, or if a dependency of the pinned package is missing or has a different spec.
+3. Run `bun install` to update `bun.lock`, then `bun test` and `bun run check`. `tests/dependency_pin.test.ts` fails if the pin is not a full SHA, if `bun.lock` disagrees with `package.json`, if `parley-vous/write` does not resolve into the pinned package, or if a dependency of the pinned package is missing or has a different spec. It cannot tell a dependency the pinned package dropped from one gh-wait needs for itself, so when a bump removes a dependency from `packages/parley-vous/package.json`, remove it from gh-wait too unless gh-wait imports it directly.
 
 ## What it writes, in order
 

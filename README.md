@@ -17,11 +17,14 @@ Start in an empty directory with Git and Bun on your path. The lockfile points t
 ```sh
 git clone --depth=1 https://github.com/flyingrobots/parley-vous.git
 git clone --depth=1 https://github.com/flyingrobots/gh-wait.git
+(cd parley-vous && bun install --frozen-lockfile)
 cd gh-wait
 bun install --frozen-lockfile
 ```
 
 _Listing 1. The sibling checkouts supply the writer and the waiter without a global installation._
+
+The writer has its own dependencies, so install them in `parley-vous` too. Without them the test suite cannot load the writer's secret-pattern module.
 
 Run the remaining examples from `gh-wait` in the same terminal. If Bun cannot find `parley-vous`, check that `../parley-vous/packages/parley-vous/package.json` exists.
 

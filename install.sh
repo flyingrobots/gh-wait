@@ -16,7 +16,6 @@ REPLACE_BIN=0
 MARKER_NAME=".gh-wait-runtime"
 SKILL_MARKER_NAME=".gh-wait-skill"
 BINARIES=(gh-wait gh-wait-view)
-PARLEY_VOUS_URL="https://github.com/flyingrobots/parley-vous"
 
 usage() {
   cat <<'EOF'
@@ -387,23 +386,10 @@ if [[ "$conflicts" -gt 0 ]]; then
   die "$conflicts skill conflict(s); nothing was installed"
 fi
 
-# --- Source checkouts. These are the first writes. ---------------------------
-# bun.lock resolves parley-vous from ../parley-vous/packages/parley-vous, and
-# the build uses each checkout's node_modules.
+# --- Source checkout. This is the first write. --------------------------------
+# bun.lock pins parley-vous to one commit of its repository; bun install
+# fetches it (into Bun's cache and node_modules) like any other dependency.
 
-PV_ROOT="$(dirname "$REPO_DIR")/parley-vous"
-if [[ ! -f "$PV_ROOT/packages/parley-vous/package.json" ]]; then
-  echo "install.sh: gh-wait builds against the Parley-vous writer, expected in a sibling checkout at $PV_ROOT" >&2
-  if is_tty && confirm "Clone $PARLEY_VOUS_URL into $PV_ROOT now?"; then
-    git clone --depth=1 "$PARLEY_VOUS_URL.git" "$PV_ROOT"
-  else
-    die "clone it first: git clone $PARLEY_VOUS_URL.git \"$PV_ROOT\""
-  fi
-fi
-if [[ ! -d "$PV_ROOT/node_modules" ]]; then
-  echo "[install] installing Parley-vous dependencies in $PV_ROOT"
-  (cd "$PV_ROOT" && bun install --frozen-lockfile </dev/null)
-fi
 echo "[install] building from $REPO_DIR"
 (cd "$REPO_DIR" && bun install --frozen-lockfile </dev/null >/dev/null)
 

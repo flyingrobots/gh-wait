@@ -12,6 +12,18 @@ const check = z.discriminatedUnion("__typename", [
     name: z.string(),
     status: z.string(),
     conclusion: z.string().nullable(),
+    checkSuite: z
+      .object({
+        app: z.object({ slug: z.string().nullable() }).nullish(),
+        workflowRun: z
+          .object({
+            event: z.string().min(1),
+            runNumber: z.number().int().positive(),
+            workflow: z.object({ id: z.string().min(1) }).nullish(),
+          })
+          .nullish(),
+      })
+      .nullish(),
   }),
   z.object({
     __typename: z.literal("StatusContext"),
@@ -19,6 +31,41 @@ const check = z.discriminatedUnion("__typename", [
     state: z.string(),
   }),
 ]);
+type Check = z.infer<typeof check>;
+
+// Only compare run numbers within one Actions workflow and event. Repeated
+// names within a run could be distinct jobs, so retain the entire group.
+function effectiveChecks(nodes: Check[]) {
+  const keep: Check[] = [];
+  const groups = new Map<string, Map<number, Check[]>>();
+  for (const node of nodes) {
+    if (
+      node.__typename !== "CheckRun" ||
+      node.checkSuite?.app?.slug !== "github-actions"
+    ) {
+      keep.push(node);
+      continue;
+    }
+    const run = node.checkSuite.workflowRun;
+    if (!run?.workflow) {
+      keep.push(node);
+      continue;
+    }
+    const key = JSON.stringify([run.workflow.id, run.event, node.name]);
+    const runs = groups.get(key) ?? new Map<number, Check[]>();
+    const jobs = runs.get(run.runNumber) ?? [];
+    jobs.push(node);
+    runs.set(run.runNumber, jobs);
+    groups.set(key, runs);
+  }
+  for (const runs of groups.values()) {
+    const latest = Math.max(...runs.keys());
+    const ambiguous = [...runs.values()].some((jobs) => jobs.length > 1);
+    for (const [number, jobs] of runs)
+      if (ambiguous || number === latest) keep.push(...jobs);
+  }
+  return keep;
+}
 const roll = z.object({
   contexts: z.object({ totalCount: z.number().int(), nodes: z.array(check) }),
 });
@@ -67,6 +114,7 @@ export function decode(t: Target, input: unknown): Snapshot {
     reviews: [],
   };
   if (result.head !== t.head || result.state !== "OPEN") return result;
+  const nodes: Check[] = [];
   let total: number | undefined;
   for (const row of rows) {
     if (row.headRefOid !== t.head) return { ...result, head: row.headRefOid };
@@ -93,34 +141,32 @@ export function decode(t: Target, input: unknown): Snapshot {
       if (total !== undefined && total !== data.totalCount)
         throw Error("Page count changed");
       total = data.totalCount;
-      for (const c of data.nodes)
-        result.checks.push(
-          c.__typename === "CheckRun"
-            ? {
-                name: c.name,
-                state:
-                  c.status === "COMPLETED" && c.conclusion
-                    ? c.conclusion
-                    : "PENDING",
-              }
-            : {
-                name: c.context,
-                state: c.state === "EXPECTED" ? "PENDING" : c.state,
-              },
-        );
+      nodes.push(...data.nodes);
     }
   }
-  if (
-    total !== undefined &&
-    total !== result.reviews.length + result.checks.length
-  )
+  if (total !== undefined && total !== result.reviews.length + nodes.length)
     throw Error("Incomplete pages");
+  for (const c of effectiveChecks(nodes))
+    result.checks.push(
+      c.__typename === "CheckRun"
+        ? {
+            name: c.name,
+            state:
+              c.status === "COMPLETED" && c.conclusion
+                ? c.conclusion
+                : "PENDING",
+          }
+        : {
+            name: c.context,
+            state: c.state === "EXPECTED" ? "PENDING" : c.state,
+          },
+    );
   return result;
 }
 export async function inspect(t: Target, signal: AbortSignal) {
   const fields = t.by
     ? "reviews(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{state author{login} commit{oid}}}"
-    : "commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}";
+    : "commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion checkSuite{app{slug} workflowRun{workflow{id} event runNumber}}} ... on StatusContext{context state}}}}}}}";
   const query =
     "query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){headRefOid state " +
     fields +

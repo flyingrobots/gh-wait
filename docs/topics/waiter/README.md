@@ -23,6 +23,10 @@ _Listing 1. The waiter follows the pinned revision for up to 1,800 seconds befor
 
 An empty check set or any pending check keeps the wait open. Once all checks finish, the set passes if at least one succeeded and the rest succeeded, skipped or returned neutral. The [local example](../../../README.md#try-a-check-locally) shows the output. Later checks and branch protection still need separate verification.
 
+On the pinned commit, GitHub can report several runs of the same Actions job. When the workflow ID, event and job name match, the waiter uses the highest run number across all pages. A pending replacement keeps the wait open. A cancellation in the latest run fails the wait.
+
+If a job name appears more than once in any one run, the waiter keeps every entry for that group. Checks without workflow identity, checks from other apps and commit statuses also count separately. The observed and pending counts use this effective set.
+
 ### Expect named checks
 
 Right after a push, GitHub can report a fast app check before the CI workflows register their own. A review bot that skips at once leaves a set with one skipped check and nothing pending, so the wait ends with `no_success`. A lint that succeeds at once ends it with `passed`. Both answers describe a run that has not started.

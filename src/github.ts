@@ -172,16 +172,25 @@ const workflowJobs = z.object({
     }),
   ),
 });
+const WORKFLOW_BASIS = "recent successful GitHub Actions workflow runs";
+const JOB_BASIS = "recent successful GitHub Actions jobs";
+const MIXED_BASIS = "recent successful GitHub Actions jobs and workflow runs";
+const HISTORY_BUDGET_MS = 5000;
+
 export async function inspectHistory(
   t: Target,
   signal: AbortSignal,
 ): Promise<DurationHistory> {
   if (t.by)
     return { durations: {}, basis: "no review latency history queried" };
+  const budgetSignal = AbortSignal.any([
+    signal,
+    AbortSignal.timeout(HISTORY_BUDGET_MS),
+  ]);
   const ghApi = (path: string) =>
     promisify(execFile)("gh", ["api", "--hostname", "github.com", path], {
-      signal,
-      timeout: 15000,
+      signal: budgetSignal,
+      timeout: HISTORY_BUDGET_MS,
       maxBuffer: 4194304,
       encoding: "utf8",
     });
@@ -190,6 +199,7 @@ export async function inspectHistory(
   );
   const parsed = workflowRuns.parse(JSON.parse(stdout));
   const durations: Record<string, number[]> = {};
+  const basisByName: Record<string, string> = {};
   const successfulRuns = parsed.workflow_runs.filter(
     (run) => run.conclusion === "success",
   );
@@ -201,15 +211,19 @@ export async function inspectHistory(
       continue;
     const sec = Math.round((end - start) / 1000);
     (durations[run.name] ??= []).push(sec);
+    basisByName[run.name] = WORKFLOW_BASIS;
   }
   const jobDurations: Record<string, number[]> = {};
-  for (const run of successfulRuns.slice(0, 10)) {
-    if (!run.id) continue;
+  const runsWithIds = successfulRuns.slice(0, 10).filter((run) => !!run.id);
+  const settled = await Promise.allSettled(
+    runsWithIds.map((run) =>
+      ghApi(`repos/${t.repo}/actions/runs/${run.id}/jobs?per_page=50`),
+    ),
+  );
+  for (const outcome of settled) {
+    if (outcome.status !== "fulfilled") continue;
     try {
-      const jobsOut = await ghApi(
-        `repos/${t.repo}/actions/runs/${run.id}/jobs?per_page=50`,
-      );
-      const jobs = workflowJobs.parse(JSON.parse(jobsOut.stdout)).jobs;
+      const jobs = workflowJobs.parse(JSON.parse(outcome.value.stdout)).jobs;
       for (const job of jobs) {
         if (!job.name || job.conclusion !== "success") continue;
         if (!job.started_at || !job.completed_at) continue;
@@ -220,16 +234,23 @@ export async function inspectHistory(
         (jobDurations[job.name] ??= []).push(Math.round((end - start) / 1000));
       }
     } catch {
-      // Ignore individual job lookup failures; workflow durations remain available.
+      // Ignore individual job payload failures; workflow durations remain available.
     }
   }
   for (const [jobName, samples] of Object.entries(jobDurations)) {
     durations[jobName] = samples;
+    basisByName[jobName] = JOB_BASIS;
   }
+  const basisValues = new Set(Object.values(basisByName));
+  const basis =
+    basisValues.size === 1
+      ? [...basisValues][0]!
+      : basisValues.size > 1
+        ? MIXED_BASIS
+        : WORKFLOW_BASIS;
   return {
     durations,
-    basis: Object.keys(jobDurations).length
-      ? "recent successful GitHub Actions jobs"
-      : "recent successful GitHub Actions workflow runs",
+    basis,
+    basisByName,
   };
 }

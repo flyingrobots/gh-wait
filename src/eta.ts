@@ -7,6 +7,8 @@ export type DurationHistory = {
   durations: Record<string, number[]>;
   /** Plain-language label describing where the samples came from. */
   basis: string;
+  /** Optional per-name provenance label when sources are mixed (e.g. jobs vs workflow runs). */
+  basisByName?: Record<string, string>;
 };
 
 export function median(values: number[]): number {
@@ -48,16 +50,26 @@ export function formatLocalEta(iso: string): string {
   }).format(d);
 }
 
-function lookupSamples(
+function lookupEntry(
   name: string,
   history?: DurationHistory,
-): number[] | undefined {
+): { samples: number[]; basis?: string } | undefined {
   if (!history) return undefined;
   const exact = history.durations[name];
-  if (exact && exact.length) return exact;
+  if (exact && exact.length) {
+    return {
+      samples: exact,
+      basis: history.basisByName?.[name] ?? history.basis,
+    };
+  }
   const lower = name.toLowerCase();
   for (const [key, samples] of Object.entries(history.durations)) {
-    if (key.toLowerCase() === lower && samples.length) return samples;
+    if (key.toLowerCase() === lower && samples.length) {
+      return {
+        samples,
+        basis: history.basisByName?.[key] ?? history.basis,
+      };
+    }
   }
   return undefined;
 }
@@ -83,23 +95,23 @@ export function buildWaitingFor(
         item.elapsed_seconds = Math.floor((nowMs - started) / 1000);
       }
     }
-    const samples = lookupSamples(check.name, history);
-    if (samples && samples.length >= minSamples) {
-      item.estimated_seconds = median(samples);
-      item.p90_seconds = percentile(samples, 90);
-      item.sample_count = samples.length;
-      if (history?.basis) item.basis = history.basis;
+    const entry = lookupEntry(check.name, history);
+    if (entry && entry.samples.length >= minSamples) {
+      item.estimated_seconds = median(entry.samples);
+      item.p90_seconds = percentile(entry.samples, 90);
+      item.sample_count = entry.samples.length;
+      if (entry.basis) item.basis = entry.basis;
     }
     items.push(item);
   }
   for (const name of missingNames(target, snapshot)) {
     const item: PendingItem = { name, state: "MISSING" };
-    const samples = lookupSamples(name, history);
-    if (samples && samples.length >= minSamples) {
-      item.estimated_seconds = median(samples);
-      item.p90_seconds = percentile(samples, 90);
-      item.sample_count = samples.length;
-      if (history?.basis) item.basis = history.basis;
+    const entry = lookupEntry(name, history);
+    if (entry && entry.samples.length >= minSamples) {
+      item.estimated_seconds = median(entry.samples);
+      item.p90_seconds = percentile(entry.samples, 90);
+      item.sample_count = entry.samples.length;
+      if (entry.basis) item.basis = entry.basis;
     }
     items.push(item);
   }

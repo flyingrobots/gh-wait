@@ -93,6 +93,47 @@ describe("eta helpers", () => {
     });
   });
 
+  test("buildWaitingFor uses per-name basisByName when sources are mixed", () => {
+    const now = Date.parse("2026-12-20T21:00:00Z");
+    const items = buildWaitingFor(
+      {
+        url: "https://github.com/example/repo/pull/1",
+        repo: "example/repo",
+        number: 1,
+        head: "a".repeat(40),
+        timeout: 600,
+        expect: [],
+      },
+      {
+        head: "a".repeat(40),
+        state: "OPEN",
+        checks: [
+          { name: "lint", state: "PENDING" },
+          { name: "Integration", state: "PENDING" },
+        ],
+        reviews: [],
+      },
+      {
+        durations: {
+          lint: [30, 40],
+          Integration: [120, 140],
+        },
+        basis: "recent successful GitHub Actions jobs and workflow runs",
+        basisByName: {
+          lint: "recent successful GitHub Actions jobs",
+          Integration: "recent successful GitHub Actions workflow runs",
+        },
+      },
+      now,
+    );
+    expect(items.find((i) => i.name === "lint")?.basis).toBe(
+      "recent successful GitHub Actions jobs",
+    );
+    expect(items.find((i) => i.name === "Integration")?.basis).toBe(
+      "recent successful GitHub Actions workflow runs",
+    );
+  });
+
   test("computeEta returns undefined when no pending item has enough evidence", () => {
     expect(
       computeEta([{ name: "coderabbitai", state: "AWAITING_REVIEW" }]),

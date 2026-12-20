@@ -148,6 +148,21 @@
           "minimum": 0,
           "description": "90th-percentile remaining seconds across pending items with estimates."
         },
+        "wait_started_at": {
+          "type": "string",
+          "minLength": 1,
+          "description": "ISO-8601 UTC timestamp when this wait began."
+        },
+        "wait_elapsed_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Elapsed seconds since this wait began."
+        },
+        "estimated_arrival_at": {
+          "type": "string",
+          "minLength": 1,
+          "description": "ISO-8601 UTC estimated time of arrival (now + remaining_seconds)."
+        },
         "sample_count": {
           "type": "integer",
           "minimum": 0,

@@ -4,6 +4,12 @@ export interface EtaEstimate {
     remaining_seconds?: number;
     /** 90th-percentile remaining seconds across pending items with estimates. */
     p90_remaining_seconds?: number;
+    /** ISO-8601 UTC timestamp when this wait began. */
+    wait_started_at?: string;
+    /** Elapsed seconds since this wait began. */
+    wait_elapsed_seconds?: number;
+    /** ISO-8601 UTC estimated time of arrival (now + remaining_seconds). */
+    estimated_arrival_at?: string;
     /** Minimum sample count across the estimates contributing to this ETA. */
     sample_count: number;
     /** Plain-language provenance for the ETA estimate. */

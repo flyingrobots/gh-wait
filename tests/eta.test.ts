@@ -71,10 +71,14 @@ describe("eta helpers", () => {
     expect(items[1]).toEqual({ name: "Sparse", state: "PENDING" });
     expect(items[2]).toMatchObject({ name: "lint", state: "MISSING", sample_count: 2 });
 
-    const eta = computeEta(items);
+    const startedAt = Date.parse("2026-12-20T12:04:00Z");
+    const eta = computeEta(items, now, startedAt);
     expect(eta).toEqual({
       remaining_seconds: 600,
       p90_remaining_seconds: 900,
+      wait_started_at: "2026-12-20T12:04:00.000Z",
+      wait_elapsed_seconds: 60,
+      estimated_arrival_at: "2026-12-20T12:15:00.000Z",
       sample_count: 2,
       basis: "recent successful GitHub Actions workflow runs",
     });

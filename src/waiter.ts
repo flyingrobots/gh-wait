@@ -24,12 +24,14 @@ export const ref = { id: "gh-wait.snapshot", version: "1.1.0" };
  */
 export async function wait(run: Sink, target: Target, port: PullRequestPort) {
   let controller = new AbortController();
+  const waitStartedAtMs = Date.now();
   let last: Snapshot | undefined;
   let history: DurationHistory | undefined;
   if (port.history) {
     history = await port.history(target, controller.signal).catch(() => undefined);
   }
   const publish = (outcome: Outcome | "waiting", trigger: Trigger | "stop") => {
+    const nowMs = Date.now();
     const count = (target.by ? last?.reviews : last?.checks)?.length ?? 0;
     // An expected check that has not reported yet is pending too.
     const pending = last
@@ -38,9 +40,11 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
       : 0;
     const waitingFor =
       outcome === "waiting"
-        ? buildWaitingFor(target, last, history, Date.now())
+        ? buildWaitingFor(target, last, history, nowMs)
         : [];
-    const eta = waitingFor.length ? computeEta(waitingFor) : undefined;
+    const eta = waitingFor.length
+      ? computeEta(waitingFor, nowMs, waitStartedAtMs)
+      : undefined;
     run.result(
       {
         event: "result",

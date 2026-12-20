@@ -94,7 +94,11 @@ export function buildWaitingFor(
   return items;
 }
 
-export function computeEta(items: PendingItem[]): EtaEstimate | undefined {
+export function computeEta(
+  items: PendingItem[],
+  nowMs?: number,
+  waitStartedAtMs?: number,
+): EtaEstimate | undefined {
   const estimated = items.filter(
     (item) =>
       typeof item.estimated_seconds === "number" &&
@@ -117,10 +121,25 @@ export function computeEta(items: PendingItem[]): EtaEstimate | undefined {
     if (item.sample_count! < minSampleCount) minSampleCount = item.sample_count!;
     if (item.basis) basis = item.basis;
   }
-  return {
+  const result: EtaEstimate = {
     remaining_seconds: remaining,
     p90_remaining_seconds: p90Remaining,
     sample_count: minSampleCount,
     basis,
   };
+  if (typeof waitStartedAtMs === "number") {
+    result.wait_started_at = new Date(waitStartedAtMs).toISOString();
+    if (typeof nowMs === "number") {
+      result.wait_elapsed_seconds = Math.max(
+        0,
+        Math.floor((nowMs - waitStartedAtMs) / 1000),
+      );
+    }
+  }
+  if (typeof nowMs === "number") {
+    result.estimated_arrival_at = new Date(
+      nowMs + remaining * 1000,
+    ).toISOString();
+  }
+  return result;
 }

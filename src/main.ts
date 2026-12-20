@@ -32,14 +32,21 @@ const tool = defineTool({
     if (line.event !== "result") return null;
     const base = `${line.pr}  ${String(line.head).slice(0, 8)}  ${line.outcome}  (observed ${line.count}, pending ${line.pending})`;
     const eta = line.eta as
-      | { remaining_seconds?: number; sample_count?: number }
+      | {
+          remaining_seconds?: number;
+          estimated_arrival_at?: string;
+          sample_count?: number;
+        }
       | undefined;
     const waiting = line.waiting_for as { name: string }[] | undefined;
     if (line.outcome === "waiting" && waiting?.length) {
       const names = waiting.map((w) => w.name).join(", ");
+      const arrival = eta?.estimated_arrival_at
+        ? `, ETA ${new Date(eta.estimated_arrival_at).toTimeString().slice(0, 8)}`
+        : "";
       const etaText =
         typeof eta?.remaining_seconds === "number"
-          ? `, ~${formatDuration(eta.remaining_seconds)} left, n=${eta.sample_count}`
+          ? `, ~${formatDuration(eta.remaining_seconds)} left${arrival}, n=${eta.sample_count}`
           : "";
       return `${base} [${names}${etaText}]`;
     }

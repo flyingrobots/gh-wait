@@ -154,6 +154,7 @@ export async function inspect(t: Target, signal: AbortSignal) {
 const workflowRuns = z.object({
   workflow_runs: z.array(
     z.object({
+      id: z.number().int().optional(),
       name: z.string().nullable().optional(),
       conclusion: z.string().nullable().optional(),
       run_started_at: z.string().nullable().optional(),
@@ -161,34 +162,74 @@ const workflowRuns = z.object({
     }),
   ),
 });
+const workflowJobs = z.object({
+  jobs: z.array(
+    z.object({
+      name: z.string().nullable().optional(),
+      conclusion: z.string().nullable().optional(),
+      started_at: z.string().nullable().optional(),
+      completed_at: z.string().nullable().optional(),
+    }),
+  ),
+});
 export async function inspectHistory(
   t: Target,
   signal: AbortSignal,
 ): Promise<DurationHistory> {
-  if (t.by) return { durations: {}, basis: "no review latency history queried" };
-  const { stdout } = await promisify(execFile)(
-    "gh",
-    [
-      "api",
-      "--hostname",
-      "github.com",
-      `repos/${t.repo}/actions/runs?status=completed&per_page=30`,
-    ],
-    { signal, timeout: 15000, maxBuffer: 4194304, encoding: "utf8" },
+  if (t.by)
+    return { durations: {}, basis: "no review latency history queried" };
+  const ghApi = (path: string) =>
+    promisify(execFile)("gh", ["api", "--hostname", "github.com", path], {
+      signal,
+      timeout: 15000,
+      maxBuffer: 4194304,
+      encoding: "utf8",
+    });
+  const { stdout } = await ghApi(
+    `repos/${t.repo}/actions/runs?status=completed&per_page=30`,
   );
   const parsed = workflowRuns.parse(JSON.parse(stdout));
   const durations: Record<string, number[]> = {};
-  for (const run of parsed.workflow_runs) {
-    if (!run.name || run.conclusion !== "success") continue;
-    if (!run.run_started_at || !run.updated_at) continue;
+  const successfulRuns = parsed.workflow_runs.filter(
+    (run) => run.conclusion === "success",
+  );
+  for (const run of successfulRuns) {
+    if (!run.name || !run.run_started_at || !run.updated_at) continue;
     const start = Date.parse(run.run_started_at);
     const end = Date.parse(run.updated_at);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
+      continue;
     const sec = Math.round((end - start) / 1000);
     (durations[run.name] ??= []).push(sec);
   }
+  const jobDurations: Record<string, number[]> = {};
+  for (const run of successfulRuns.slice(0, 10)) {
+    if (!run.id) continue;
+    try {
+      const jobsOut = await ghApi(
+        `repos/${t.repo}/actions/runs/${run.id}/jobs?per_page=50`,
+      );
+      const jobs = workflowJobs.parse(JSON.parse(jobsOut.stdout)).jobs;
+      for (const job of jobs) {
+        if (!job.name || job.conclusion !== "success") continue;
+        if (!job.started_at || !job.completed_at) continue;
+        const start = Date.parse(job.started_at);
+        const end = Date.parse(job.completed_at);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
+          continue;
+        (jobDurations[job.name] ??= []).push(Math.round((end - start) / 1000));
+      }
+    } catch {
+      // Ignore individual job lookup failures; workflow durations remain available.
+    }
+  }
+  for (const [jobName, samples] of Object.entries(jobDurations)) {
+    durations[jobName] = samples;
+  }
   return {
     durations,
-    basis: "recent successful GitHub Actions workflow runs",
+    basis: Object.keys(jobDurations).length
+      ? "recent successful GitHub Actions jobs"
+      : "recent successful GitHub Actions workflow runs",
   };
 }

@@ -22,7 +22,9 @@ describe("eta helpers", () => {
     expect(formatDuration(45)).toBe("45s");
     expect(formatDuration(720)).toBe("12m");
     expect(formatDuration(3900)).toBe("1h5m");
-    expect(formatLocalEta("2026-12-20T21:23:22.465Z")).toMatch(/\d{2}:\d{2}:\d{2}/);
+    expect(formatLocalEta("2026-12-20T21:23:22.465Z")).toMatch(
+      /\d{2}:\d{2}:\d{2}/,
+    );
   });
 
   test("buildWaitingFor and computeEta estimate remaining time from history", () => {
@@ -71,7 +73,11 @@ describe("eta helpers", () => {
       sample_count: 4,
     });
     expect(items[1]).toEqual({ name: "Sparse", state: "PENDING" });
-    expect(items[2]).toMatchObject({ name: "lint", state: "MISSING", sample_count: 2 });
+    expect(items[2]).toMatchObject({
+      name: "lint",
+      state: "MISSING",
+      sample_count: 2,
+    });
 
     const startedAt = Date.parse("2026-12-20T12:04:00Z");
     const eta = computeEta(items, now, startedAt);
@@ -82,12 +88,15 @@ describe("eta helpers", () => {
       wait_elapsed_seconds: 60,
       estimated_arrival_at: "2026-12-20T12:15:00.000Z",
       sample_count: 2,
-      basis: "recent successful GitHub Actions workflow runs",
+      basis:
+        "recent successful GitHub Actions workflow runs (partial: 2/3 pending items estimated)",
     });
   });
 
   test("computeEta returns undefined when no pending item has enough evidence", () => {
-    expect(computeEta([{ name: "coderabbitai", state: "AWAITING_REVIEW" }])).toBeUndefined();
+    expect(
+      computeEta([{ name: "coderabbitai", state: "AWAITING_REVIEW" }]),
+    ).toBeUndefined();
   });
 
   test("generated Wesley JSON Schema accepts v1.1.0 snapshot with ETA fields", () => {
@@ -107,7 +116,13 @@ describe("eta helpers", () => {
         count: 1,
         pending: 1,
         waiting_for: [
-          { name: "Checks", state: "PENDING", elapsed_seconds: 30, estimated_seconds: 600, sample_count: 5 },
+          {
+            name: "Checks",
+            state: "PENDING",
+            elapsed_seconds: 30,
+            estimated_seconds: 600,
+            sample_count: 5,
+          },
         ],
         eta: {
           remaining_seconds: 570,

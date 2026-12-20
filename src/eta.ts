@@ -130,14 +130,19 @@ export function computeEta(
     );
     if (itemRem > remaining) remaining = itemRem;
     if (itemP90Rem > p90Remaining) p90Remaining = itemP90Rem;
-    if (item.sample_count! < minSampleCount) minSampleCount = item.sample_count!;
+    if (item.sample_count! < minSampleCount)
+      minSampleCount = item.sample_count!;
     if (item.basis) basis = item.basis;
   }
+  const basisText =
+    estimated.length < items.length
+      ? `${basis} (partial: ${estimated.length}/${items.length} pending items estimated)`
+      : basis;
   const result: EtaEstimate = {
     remaining_seconds: remaining,
     p90_remaining_seconds: p90Remaining,
     sample_count: minSampleCount,
-    basis,
+    basis: basisText,
   };
   if (typeof waitStartedAtMs === "number") {
     result.wait_started_at = new Date(waitStartedAtMs).toISOString();

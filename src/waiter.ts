@@ -9,11 +9,7 @@ import {
 } from "./wait.ts";
 import { listen, type Trigger } from "./listen.ts";
 import { clockAction } from "./clock.ts";
-import {
-  buildWaitingFor,
-  computeEta,
-  type DurationHistory,
-} from "./eta.ts";
+import { buildWaitingFor, computeEta, type DurationHistory } from "./eta.ts";
 import type { PullRequestPort } from "./pull_request_port.ts";
 /** The writer calls the waiter makes; a test can supply a recording fake. */
 export type Sink = Pick<Run, "result" | "error" | "end">;
@@ -27,9 +23,6 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
   const waitStartedAtMs = Date.now();
   let last: Snapshot | undefined;
   let history: DurationHistory | undefined;
-  if (port.history) {
-    history = await port.history(target, controller.signal).catch(() => undefined);
-  }
   const publish = (outcome: Outcome | "waiting", trigger: Trigger | "stop") => {
     const nowMs = Date.now();
     const count = (target.by ? last?.reviews : last?.checks)?.length ?? 0;
@@ -88,6 +81,11 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
   let result: Outcome;
   let recovering = false;
   try {
+    if (port.history) {
+      history = await port
+        .history(target, controller.signal)
+        .catch(() => undefined);
+    }
     for (;;) {
       const { signal } = controller;
       try {

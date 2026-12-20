@@ -11,6 +11,7 @@
   "scripts": {
     "test": "bun test",
     "check": "tsc -p tsconfig.writer.json && tsc -p tsconfig.check.json",
+    "generate": "mkdir -p schemas/generated src/generated && wesley schema lower --schema spec/gh-wait.graphql --json | wesley-parley-vous json-schema --out schemas/generated/ && wesley schema lower --schema spec/gh-wait.graphql --json | wesley-parley-vous typescript --out src/generated/messages.ts",
     "format": "prettier --write src tests schemas",
     "lint": "prettier --check src tests schemas"
   },

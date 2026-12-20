@@ -1,0 +1,115 @@
+import { describe, expect, test } from "bun:test";
+import Ajv2020 from "ajv/dist/2020";
+import schema from "../schemas/generated/gh-wait.snapshot.schema.json";
+import {
+  buildWaitingFor,
+  computeEta,
+  formatDuration,
+  median,
+  percentile,
+} from "../src/eta.ts";
+import type { Snapshot, Target } from "../src/wait.ts";
+
+describe("eta helpers", () => {
+  test("median and percentile compute sorted statistics", () => {
+    expect(median([100, 300, 200])).toBe(200);
+    expect(median([100, 200, 300, 400])).toBe(250);
+    expect(percentile([10, 20, 30, 40, 50, 60, 70, 80, 90, 100], 90)).toBe(90);
+  });
+
+  test("formatDuration renders compact human units", () => {
+    expect(formatDuration(45)).toBe("45s");
+    expect(formatDuration(720)).toBe("12m");
+    expect(formatDuration(3900)).toBe("1h5m");
+  });
+
+  test("buildWaitingFor and computeEta estimate remaining time from history", () => {
+    const now = Date.parse("2026-12-20T12:05:00Z");
+    const target: Target = {
+      url: "https://github.com/example/repo/pull/1",
+      repo: "example/repo",
+      number: 1,
+      head: "a".repeat(40),
+      timeout: 1800,
+      expect: ["lint"],
+    };
+    const snapshot: Snapshot = {
+      head: target.head,
+      state: "OPEN",
+      checks: [
+        {
+          name: "Checks",
+          state: "PENDING",
+          startedAt: "2026-12-20T12:00:00Z",
+        },
+        { name: "Sparse", state: "PENDING" },
+      ],
+      reviews: [],
+    };
+    const items = buildWaitingFor(
+      target,
+      snapshot,
+      {
+        durations: {
+          Checks: [600, 900, 900, 1200],
+          Sparse: [100],
+          lint: [60, 120],
+        },
+        basis: "recent successful GitHub Actions workflow runs",
+      },
+      now,
+    );
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({
+      name: "Checks",
+      state: "PENDING",
+      elapsed_seconds: 300,
+      estimated_seconds: 900,
+      p90_seconds: 1200,
+      sample_count: 4,
+    });
+    expect(items[1]).toEqual({ name: "Sparse", state: "PENDING" });
+    expect(items[2]).toMatchObject({ name: "lint", state: "MISSING", sample_count: 2 });
+
+    const eta = computeEta(items);
+    expect(eta).toEqual({
+      remaining_seconds: 600,
+      p90_remaining_seconds: 900,
+      sample_count: 2,
+      basis: "recent successful GitHub Actions workflow runs",
+    });
+  });
+
+  test("computeEta returns undefined when no pending item has enough evidence", () => {
+    expect(computeEta([{ name: "coderabbitai", state: "AWAITING_REVIEW" }])).toBeUndefined();
+  });
+
+  test("generated Wesley JSON Schema accepts v1.1.0 snapshot with ETA fields", () => {
+    const ajv = new Ajv2020({ strict: false });
+    const validate = ajv.compile(schema);
+    expect(
+      validate({
+        event: "result",
+        t: 1700000000000,
+        seq: 2,
+        run: "run-1",
+        _schema: { id: "gh-wait.snapshot", version: "1.1.0" },
+        outcome: "waiting",
+        pr: "https://github.com/example/repo/pull/1",
+        head: "a".repeat(40),
+        trigger: "attach",
+        count: 1,
+        pending: 1,
+        waiting_for: [
+          { name: "Checks", state: "PENDING", elapsed_seconds: 30, estimated_seconds: 600, sample_count: 5 },
+        ],
+        eta: {
+          remaining_seconds: 570,
+          p90_remaining_seconds: 870,
+          sample_count: 5,
+          basis: "recent successful GitHub Actions workflow runs",
+        },
+      }),
+    ).toBe(true);
+  });
+});

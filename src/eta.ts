@@ -1,0 +1,126 @@
+import type { EtaEstimate, PendingItem } from "./generated/messages.ts";
+import { missingNames, type Snapshot, type Target } from "./wait.ts";
+
+/** Historical completed durations (in seconds), keyed by check/workflow name. */
+export type DurationHistory = {
+  /** Check or workflow name -> completed run durations in seconds. */
+  durations: Record<string, number[]>;
+  /** Plain-language label describing where the samples came from. */
+  basis: string;
+};
+
+export function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid]!;
+  return Math.round((sorted[mid - 1]! + sorted[mid]!) / 2);
+}
+
+export function percentile(values: number[], p: number): number {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(
+    sorted.length - 1,
+    Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
+  );
+  return Math.round(sorted[idx]!);
+}
+
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem ? `${h}h${rem}m` : `${h}h`;
+}
+
+function lookupSamples(
+  name: string,
+  history?: DurationHistory,
+): number[] | undefined {
+  if (!history) return undefined;
+  const exact = history.durations[name];
+  if (exact && exact.length) return exact;
+  const lower = name.toLowerCase();
+  for (const [key, samples] of Object.entries(history.durations)) {
+    if (key.toLowerCase() === lower && samples.length) return samples;
+  }
+  return undefined;
+}
+
+export function buildWaitingFor(
+  target: Target,
+  snapshot: Snapshot | undefined,
+  history: DurationHistory | undefined,
+  nowMs: number,
+  minSamples = 2,
+): PendingItem[] {
+  if (target.by) {
+    return [{ name: target.by, state: "AWAITING_REVIEW" }];
+  }
+  if (!snapshot) return [];
+  const items: PendingItem[] = [];
+  for (const check of snapshot.checks) {
+    if (check.state !== "PENDING") continue;
+    const item: PendingItem = { name: check.name, state: "PENDING" };
+    if (check.startedAt) {
+      const started = Date.parse(check.startedAt);
+      if (Number.isFinite(started) && started <= nowMs) {
+        item.elapsed_seconds = Math.floor((nowMs - started) / 1000);
+      }
+    }
+    const samples = lookupSamples(check.name, history);
+    if (samples && samples.length >= minSamples) {
+      item.estimated_seconds = median(samples);
+      item.p90_seconds = percentile(samples, 90);
+      item.sample_count = samples.length;
+      if (history?.basis) item.basis = history.basis;
+    }
+    items.push(item);
+  }
+  for (const name of missingNames(target, snapshot)) {
+    const item: PendingItem = { name, state: "MISSING" };
+    const samples = lookupSamples(name, history);
+    if (samples && samples.length >= minSamples) {
+      item.estimated_seconds = median(samples);
+      item.p90_seconds = percentile(samples, 90);
+      item.sample_count = samples.length;
+      if (history?.basis) item.basis = history.basis;
+    }
+    items.push(item);
+  }
+  return items;
+}
+
+export function computeEta(items: PendingItem[]): EtaEstimate | undefined {
+  const estimated = items.filter(
+    (item) =>
+      typeof item.estimated_seconds === "number" &&
+      typeof item.sample_count === "number",
+  );
+  if (!estimated.length) return undefined;
+  let remaining = 0;
+  let p90Remaining = 0;
+  let minSampleCount = Infinity;
+  let basis = estimated[0]!.basis ?? "recent completed runs";
+  for (const item of estimated) {
+    const elapsed = item.elapsed_seconds ?? 0;
+    const itemRem = Math.max(0, item.estimated_seconds! - elapsed);
+    const itemP90Rem = Math.max(
+      itemRem,
+      (item.p90_seconds ?? item.estimated_seconds!) - elapsed,
+    );
+    if (itemRem > remaining) remaining = itemRem;
+    if (itemP90Rem > p90Remaining) p90Remaining = itemP90Rem;
+    if (item.sample_count! < minSampleCount) minSampleCount = item.sample_count!;
+    if (item.basis) basis = item.basis;
+  }
+  return {
+    remaining_seconds: remaining,
+    p90_remaining_seconds: p90Remaining,
+    sample_count: minSampleCount,
+    basis,
+  };
+}

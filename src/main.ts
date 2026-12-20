@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { defineTool, main } from "parley-vous/write";
-import schema from "../schemas/wait.json";
+import schema from "../schemas/generated/gh-wait.snapshot.schema.json";
+import { formatDuration, formatLocalEta } from "./eta.ts";
 import { parse, type Target } from "./wait.ts";
 import { ref, wait } from "./waiter.ts";
 import { ghCli } from "./gh_cli.ts";
@@ -27,10 +28,30 @@ const tool = defineTool({
     ),
   },
   retention: { count: 100 },
-  human: (line) =>
-    line.event === "result"
-      ? `${line.pr}  ${String(line.head).slice(0, 8)}  ${line.outcome}  (observed ${line.count}, pending ${line.pending})`
-      : null,
+  human: (line) => {
+    if (line.event !== "result") return null;
+    const base = `${line.pr}  ${String(line.head).slice(0, 8)}  ${line.outcome}  (observed ${line.count}, pending ${line.pending})`;
+    const eta = line.eta as
+      | {
+          remaining_seconds?: number;
+          estimated_arrival_at?: string;
+          sample_count?: number;
+        }
+      | undefined;
+    const waiting = line.waiting_for as { name: string }[] | undefined;
+    if (line.outcome === "waiting" && waiting?.length) {
+      const names = waiting.map((w) => w.name).join(", ");
+      const arrival = eta?.estimated_arrival_at
+        ? `, ETA ${formatLocalEta(eta.estimated_arrival_at)}`
+        : "";
+      const etaText =
+        typeof eta?.remaining_seconds === "number"
+          ? `, ~${formatDuration(eta.remaining_seconds)} left${arrival}, n=${eta.sample_count}`
+          : "";
+      return `${base} [${names}${etaText}]`;
+    }
+    return base;
+  },
 });
 let target: Target | undefined;
 process.exitCode = await main(

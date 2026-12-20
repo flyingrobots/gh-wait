@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { SCHEMAS, checkRecord } from "parley-vous/write";
-import schema from "../schemas/wait.json";
+import schema from "../schemas/generated/gh-wait.snapshot.schema.json";
 import { z } from "zod";
 const sha = "a".repeat(40);
 const url = "https://github.com/flyingrobots/bijou/pull/1238";

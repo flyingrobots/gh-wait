@@ -8,8 +8,8 @@ export type Target = {
   /** Check names that must report on this revision before any decision. */
   expect?: string[];
 };
-/** One check on the revision: its name and its state or conclusion. */
-export type Check = { name: string; state: string };
+/** One check on the revision: its name, its state or conclusion, and optional start time. */
+export type Check = { name: string; state: string; startedAt?: string };
 export type Snapshot = {
   head: string;
   state: "OPEN" | "CLOSED" | "MERGED";
@@ -94,10 +94,14 @@ export function parse(command: string, args: string[]): Target {
     return { ...base, by: by.toLowerCase() };
   throw Error("Only review requires --by LOGIN; only checks takes --expect");
 }
+/** Expected check names that have not reported on the revision yet. */
+export function missingNames(target: Target, s: Snapshot): string[] {
+  const reported = new Set(s.checks.map((c) => c.name));
+  return (target.expect ?? []).filter((name) => !reported.has(name));
+}
 /** How many expected check names have not reported on the revision yet. */
 export function missing(target: Target, s: Snapshot): number {
-  const reported = new Set(s.checks.map((c) => c.name));
-  return (target.expect ?? []).filter((name) => !reported.has(name)).length;
+  return missingNames(target, s).length;
 }
 export function decide(target: Target, s: Snapshot): Outcome | "waiting" {
   if (s.head !== target.head) return "superseded";

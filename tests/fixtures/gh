@@ -21,6 +21,10 @@ if (process.argv[2] === "event") {
     notify();
   }
 } else if (process.argv[2] === "api") {
+  if (process.argv.some((a) => a.includes("actions/runs"))) {
+    console.log(JSON.stringify({ workflow_runs: [] }));
+    process.exit(0);
+  }
   const again = existsSync("observed");
   appendFileSync("reads", "read\n");
   const scenario = process.env.SCENARIO;

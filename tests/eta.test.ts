@@ -5,6 +5,7 @@ import {
   buildWaitingFor,
   computeEta,
   formatDuration,
+  formatLocalEta,
   median,
   percentile,
 } from "../src/eta.ts";
@@ -21,6 +22,7 @@ describe("eta helpers", () => {
     expect(formatDuration(45)).toBe("45s");
     expect(formatDuration(720)).toBe("12m");
     expect(formatDuration(3900)).toBe("1h5m");
+    expect(formatLocalEta("2026-12-20T21:23:22.465Z")).toMatch(/\d{2}:\d{2}:\d{2}/);
   });
 
   test("buildWaitingFor and computeEta estimate remaining time from history", () => {

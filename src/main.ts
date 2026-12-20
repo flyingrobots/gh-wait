@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { defineTool, main } from "parley-vous/write";
 import schema from "../schemas/generated/gh-wait.snapshot.schema.json";
-import { formatDuration } from "./eta.ts";
+import { formatDuration, formatLocalEta } from "./eta.ts";
 import { parse, type Target } from "./wait.ts";
 import { ref, wait } from "./waiter.ts";
 import { ghCli } from "./gh_cli.ts";
@@ -42,7 +42,7 @@ const tool = defineTool({
     if (line.outcome === "waiting" && waiting?.length) {
       const names = waiting.map((w) => w.name).join(", ");
       const arrival = eta?.estimated_arrival_at
-        ? `, ETA ${new Date(eta.estimated_arrival_at).toTimeString().slice(0, 8)}`
+        ? `, ETA ${formatLocalEta(eta.estimated_arrival_at)}`
         : "";
       const etaText =
         typeof eta?.remaining_seconds === "number"

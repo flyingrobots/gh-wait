@@ -36,6 +36,18 @@ export function formatDuration(seconds: number): string {
   return rem ? `${h}h${rem}m` : `${h}h`;
 }
 
+export function formatLocalEta(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return iso;
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    timeZoneName: "short",
+  }).format(d);
+}
+
 function lookupSamples(
   name: string,
   history?: DurationHistory,

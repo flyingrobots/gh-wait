@@ -288,7 +288,7 @@ describe("superseded workflow runs on the same commit (#6)", () => {
       workflowRun: {
         runNumber,
         event: opts?.event ?? "pull_request",
-        workflow: { name: opts?.workflow ?? "CI" },
+        workflow: { id: opts?.workflow ?? "CI", name: opts?.workflow ?? "CI" },
       },
     },
   });

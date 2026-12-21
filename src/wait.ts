@@ -11,7 +11,7 @@ export type Target = {
 /** Workflow-run identity used to detect superseded runs of the same job on one commit. */
 export type CheckSuiteIdentity = {
   app: string;
-  workflow: string;
+  workflowId: string;
   event: string;
   runNumber: number;
 };
@@ -116,28 +116,37 @@ export function missing(target: Target, s: Snapshot): number {
   return missingNames(target, s).length;
 }
 /**
- * Keep only the latest workflow run for checks that carry full `suite` provenance
- * (`app`, `workflow`, `event`, `runNumber`). Checks without provenance, or from
- * different apps/workflows/events, are always retained so supersession is never guessed.
+ * Compare Actions runs only within a workflow ID, event and job name.
+ * A repeated name in one run can represent distinct jobs. In that case
+ * keep the whole group rather than guessing which jobs replace each other.
  */
 export function effectiveChecks(checks: Check[]): Check[] {
-  const maxRun = new Map<string, number>();
+  const groups = new Map<
+    string,
+    { latest: number; runs: Set<number>; ambiguous: boolean }
+  >();
   const keyOf = (c: Check) =>
     c.suite
-      ? `${c.suite.app}\0${c.suite.workflow}\0${c.suite.event}\0${c.name}`
+      ? `${c.suite.app}\0${c.suite.workflowId}\0${c.suite.event}\0${c.name}`
       : undefined;
   for (const c of checks) {
     const key = keyOf(c);
     if (!key || !c.suite) continue;
-    const prev = maxRun.get(key);
-    if (prev === undefined || c.suite.runNumber > prev) {
-      maxRun.set(key, c.suite.runNumber);
+    const run = c.suite.runNumber;
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { latest: run, runs: new Set([run]), ambiguous: false });
+    } else {
+      if (group.runs.has(run)) group.ambiguous = true;
+      group.runs.add(run);
+      group.latest = Math.max(group.latest, run);
     }
   }
   return checks.filter((c) => {
     const key = keyOf(c);
     if (!key || !c.suite) return true;
-    return c.suite.runNumber === maxRun.get(key);
+    const group = groups.get(key);
+    return !group || group.ambiguous || c.suite.runNumber === group.latest;
   });
 }
 export function decide(target: Target, s: Snapshot): Outcome | "waiting" {

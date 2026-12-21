@@ -1,5 +1,6 @@
 import { expect, it } from "bun:test";
-import { parse, type Snapshot } from "../src/wait.ts";
+import { decide, parse, type Snapshot } from "../src/wait.ts";
+import { decode } from "../src/github.ts";
 import { wait } from "../src/waiter.ts";
 import { FakePullRequest, recordingSink } from "./fake_pull_request.ts";
 const head = "a".repeat(40);
@@ -60,4 +61,121 @@ it("lets the final read after a dropped subscription decide", async () => {
   await wait(out.sink, target(), port);
   expect(out.results.at(-1)?.outcome).toBe("passed");
   expect(out.status()).toBe(0);
+});
+
+function job(
+  runNumber: number,
+  conclusion: string | null,
+  workflow = "CI",
+  event = "pull_request",
+  slug = "github-actions",
+) {
+  return {
+    __typename: "CheckRun",
+    name: "ci",
+    status: conclusion ? "COMPLETED" : "IN_PROGRESS",
+    conclusion,
+    checkSuite: {
+      app: { slug },
+      workflowRun: { workflow: { id: workflow, name: "CI" }, event, runNumber },
+    },
+  };
+}
+
+function history(...nodes: unknown[]) {
+  return decode(
+    target(),
+    nodes.map((node) => {
+      const contexts = { totalCount: nodes.length, nodes: [node] };
+      const commit = { oid: head, statusCheckRollup: { contexts } };
+      const pullRequest = {
+        headRefOid: head,
+        state: "OPEN",
+        commits: { nodes: [{ commit }] },
+      };
+      return { data: { repository: { pullRequest } } };
+    }),
+  );
+}
+
+it("counts only the current Actions job across pages in either order", async () => {
+  const old = job(1204, "CANCELLED");
+  const next = job(1205, "SUCCESS");
+  const latest = job(1206, "SUCCESS");
+  for (const t of [target(), target("--expect", "ci")]) {
+    for (const result of [
+      history(old, next, latest),
+      history(latest, next, old),
+    ]) {
+      const out = recordingSink();
+      await wait(
+        out.sink,
+        t,
+        new FakePullRequest([
+          history(job(1204, null), {
+            ...job(1205, null),
+            startedAt: "2020-01-01T00:00:00Z",
+          }),
+          result,
+        ]),
+      );
+      expect(out.results).toMatchObject([
+        {
+          outcome: "waiting",
+          count: 1,
+          pending: 1,
+          waiting_for: [{ name: "ci", elapsed_seconds: expect.any(Number) }],
+        },
+        { outcome: "passed", count: 1, pending: 0 },
+      ]);
+      expect(out.status()).toBe(0);
+    }
+  }
+});
+
+it("keeps a current cancellation or failure", async () => {
+  for (const state of ["CANCELLED", "FAILURE"]) {
+    const out = recordingSink();
+    const result = history(job(2, state), job(1, "SUCCESS"));
+    await wait(out.sink, target(), new FakePullRequest([result]));
+    expect(out.results).toMatchObject([
+      { outcome: "failed", count: 1, pending: 0 },
+    ]);
+    expect(out.status()).toBe(1);
+  }
+});
+
+it("does not supersede another workflow with the same display name", () => {
+  const result = history(
+    job(1, "FAILURE", "W_one"),
+    job(2, "SUCCESS", "W_two"),
+  );
+  expect(decide(target(), result)).toBe("failed");
+});
+
+it("keeps independent and ambiguous same-name failures", () => {
+  const ok = job(2, "SUCCESS");
+  const bad = job(1, "FAILURE");
+  for (const other of [
+    {
+      ...bad,
+      checkSuite: {
+        ...bad.checkSuite,
+        workflowRun: {
+          runNumber: 1,
+          event: "pull_request",
+          workflow: { name: "CI" },
+        },
+      },
+    },
+    job(1, "FAILURE", "CI", "push"),
+    job(1, "FAILURE", "CI", "pull_request", "other"),
+    { ...bad, name: "other" },
+    { ...bad, checkSuite: null },
+    job(2, "FAILURE"),
+    { __typename: "StatusContext", context: "ci", state: "FAILURE" },
+  ]) {
+    expect(decide(target(), history(other, ok))).toBe("failed");
+  }
+  expect(decide(target(), history(bad, job(1, "SUCCESS"), ok))).toBe("failed");
 });

@@ -1,6 +1,7 @@
 import type { Run } from "parley-vous/write";
 import {
   decide,
+  effectiveChecks,
   exits,
   missing,
   type Target,
@@ -25,15 +26,16 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
   let history: DurationHistory | undefined;
   const publish = (outcome: Outcome | "waiting", trigger: Trigger | "stop") => {
     const nowMs = Date.now();
-    const count = (target.by ? last?.reviews : last?.checks)?.length ?? 0;
+    const current = last && { ...last, checks: effectiveChecks(last.checks) };
+    const count = (target.by ? current?.reviews : current?.checks)?.length ?? 0;
     // An expected check that has not reported yet is pending too.
-    const pending = last
-      ? last.checks.filter((c) => c.state === "PENDING").length +
-        missing(target, last)
+    const pending = current
+      ? current.checks.filter((c) => c.state === "PENDING").length +
+        missing(target, current)
       : 0;
     const waitingFor =
       outcome === "waiting"
-        ? buildWaitingFor(target, last, history, nowMs)
+        ? buildWaitingFor(target, current, history, nowMs)
         : [];
     const eta = waitingFor.length
       ? computeEta(waitingFor, nowMs, waitStartedAtMs)

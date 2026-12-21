@@ -21,7 +21,7 @@ const check = z.discriminatedUnion("__typename", [
           .object({
             runNumber: z.number().int(),
             event: z.string(),
-            workflow: z.object({ name: z.string() }).nullable().optional(),
+            workflow: z.object({ id: z.string().nullish() }).nullish(),
           })
           .nullable()
           .optional(),
@@ -113,12 +113,16 @@ export function decode(t: Target, input: unknown): Snapshot {
         if (c.__typename === "CheckRun") {
           const app = c.checkSuite?.app?.slug;
           const wr = c.checkSuite?.workflowRun;
-          const workflow = wr?.workflow?.name;
+          const workflowId = wr?.workflow?.id;
           const suite =
-            app && workflow && wr && wr.event
+            app === "github-actions" &&
+            workflowId &&
+            wr &&
+            wr.event &&
+            wr.runNumber > 0
               ? {
                   app,
-                  workflow,
+                  workflowId,
                   event: wr.event,
                   runNumber: wr.runNumber,
                 }
@@ -151,7 +155,7 @@ export function decode(t: Target, input: unknown): Snapshot {
 export async function inspect(t: Target, signal: AbortSignal) {
   const fields = t.by
     ? "reviews(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{state author{login} commit{oid}}}"
-    : "commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion startedAt checkSuite{app{slug} workflowRun{runNumber event workflow{name}}}} ... on StatusContext{context state}}}}}}}";
+    : "commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion startedAt checkSuite{app{slug} workflowRun{runNumber event workflow{id}}}} ... on StatusContext{context state}}}}}}}";
   const query =
     "query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){headRefOid state " +
     fields +

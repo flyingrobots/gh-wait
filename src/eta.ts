@@ -161,14 +161,20 @@ export function computeEta(
   const share =
     totalRemaining > 0
       ? Math.round((bottleneckRemaining / totalRemaining) * 100)
-      : 100;
+      : undefined;
   const remainingJobCount = items.length;
+  const shareSuffix =
+    typeof share === "number"
+      ? estimated.length < remainingJobCount
+        ? ` (${share}% of estimated work)`
+        : ` (${share}% of remaining work)`
+      : "";
   const summary =
     remainingJobCount === 1
       ? `1 job remains; ${bottleneckName} (~${formatDuration(bottleneckRemaining)})`
       : estimated.length < remainingJobCount
-        ? `${remainingJobCount} jobs remain (${estimated.length} estimated); ${bottleneckName} takes ~${formatDuration(bottleneckRemaining)} (${share}% of estimated work)`
-        : `${remainingJobCount} jobs remain; ${bottleneckName} takes ~${formatDuration(bottleneckRemaining)} (${share}% of remaining work)`;
+        ? `${remainingJobCount} jobs remain (${estimated.length} estimated); ${bottleneckName} takes ~${formatDuration(bottleneckRemaining)}${shareSuffix}`
+        : `${remainingJobCount} jobs remain; ${bottleneckName} takes ~${formatDuration(bottleneckRemaining)}${shareSuffix}`;
   const basisText =
     estimated.length < items.length
       ? `${basis} (partial: ${estimated.length}/${items.length} pending items estimated)`
@@ -179,7 +185,7 @@ export function computeEta(
     remaining_job_count: remainingJobCount,
     bottleneck_name: bottleneckName,
     bottleneck_remaining_seconds: bottleneckRemaining,
-    bottleneck_share: share,
+    ...(typeof share === "number" ? { bottleneck_share: share } : {}),
     summary,
     sample_count: minSampleCount,
     basis: basisText,

@@ -221,6 +221,29 @@ describe("eta helpers", () => {
     );
   });
 
+  test("computeEta omits bottleneck_share when all pending checks are overdue", () => {
+    const eta = computeEta([
+      {
+        name: "beta",
+        state: "PENDING",
+        elapsed_seconds: 120,
+        estimated_seconds: 60,
+        sample_count: 3,
+      },
+      {
+        name: "alpha",
+        state: "PENDING",
+        elapsed_seconds: 120,
+        estimated_seconds: 60,
+        sample_count: 3,
+      },
+    ]);
+    expect(eta?.remaining_seconds).toBe(0);
+    expect(eta?.bottleneck_name).toBe("alpha");
+    expect(eta?.bottleneck_share).toBeUndefined();
+    expect(eta?.summary).toBe("2 jobs remain; alpha takes ~0s");
+  });
+
   test("generated Wesley JSON Schema accepts v1.1.0 snapshot with ETA fields", () => {
     const ajv = new Ajv2020({ strict: false });
     const validate = ajv.compile(schema);

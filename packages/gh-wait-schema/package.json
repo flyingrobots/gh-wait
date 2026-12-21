@@ -29,7 +29,8 @@
     "dist",
     "schemas/gh-wait.snapshot.schema.json",
     "schemas/manifest.json",
-    "LICENSE"
+    "LICENSE",
+    "README.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json"

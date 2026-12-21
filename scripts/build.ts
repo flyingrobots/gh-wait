@@ -46,8 +46,9 @@ function buildGhWait(): void {
   const pkgDir = "packages/gh-wait";
   const distDir = join(ROOT, pkgDir, "dist");
   rmSync(distDir, { recursive: true, force: true });
-  // parley-vous/write is bundled into dist/main.js so @flyingrobots/gh-wait
-  // has zero github: runtime dependencies when published to npm.
+  // parley-vous/write and @flyingrobots/secret-shapes are bundled into
+  // dist/main.js so @flyingrobots/gh-wait has zero github: or unpublished
+  // runtime dependencies when published to npm.
   run(
     "bun",
     [
@@ -61,10 +62,6 @@ function buildGhWait(): void {
       "esm",
       "--external",
       "@flyingrobots/gh-wait-schema",
-      "--external",
-      "ajv",
-      "--external",
-      "ajv-formats",
       "--external",
       "zod",
     ],

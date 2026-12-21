@@ -20,6 +20,6 @@ Use the [viewer reference](topics/viewer/README.md) to read the task graph and l
 
 ## Maintain the tools
 
-Follow the [verification workflow](workflows/verification/README.md) to change the implementation. The [waiter test plan](topics/waiter/test-plan.md) and [viewer test plan](topics/viewer/test-plan.md) identify the tests that cover each contract.
+Follow the [verification workflow](workflows/verification/README.md) to change the implementation. The [waiter test plan](topics/waiter/test-plan.md) and [viewer test plan](topics/viewer/test-plan.md) identify the tests that cover each contract. For the three scoped npm packages, dependency classification, and Wesley regeneration proof, see [npm distribution](topics/npm-distribution/README.md).
 
 Choose the plan for the behavior you changed. A change to the history format affects both tools.

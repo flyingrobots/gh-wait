@@ -16,13 +16,16 @@ describe("npm release readiness contract (#22)", () => {
     expect(workflow).toContain("default: true");
     expect(workflow).toContain("--provenance --access public");
 
-    const schemaIdx = workflow.indexOf("flyingrobots-gh-wait-schema");
-    const waitIdx = workflow.indexOf("flyingrobots-gh-wait-");
-    const viewIdx = workflow.indexOf("flyingrobots-gh-wait-view");
+    const schemaIdx = workflow.indexOf(
+      "flyingrobots-gh-wait-schema-${version}.tgz",
+    );
+    const waitIdx = workflow.indexOf("flyingrobots-gh-wait-${version}.tgz");
+    const viewIdx = workflow.indexOf(
+      "flyingrobots-gh-wait-view-${version}.tgz",
+    );
     expect(schemaIdx).toBeGreaterThan(-1);
-    expect(waitIdx).toBeGreaterThan(-1);
-    expect(viewIdx).toBeGreaterThan(-1);
-    expect(schemaIdx).toBeLessThan(viewIdx);
+    expect(waitIdx).toBeGreaterThan(schemaIdx);
+    expect(viewIdx).toBeGreaterThan(waitIdx);
     expect(workflow).not.toContain("gh-wait-monorepo");
   });
 

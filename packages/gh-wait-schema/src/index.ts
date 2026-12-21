@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import snapshotSchemaJson from "@flyingrobots/gh-wait-schema/snapshot.schema.json" with { type: "json" };
 import type { GhWaitSnapshot, SchemaRef } from "./generated/messages.ts";
 
 export type {
@@ -31,12 +31,8 @@ export const SNAPSHOT_SCHEMA_REF = {
   version: "1.1.0",
 } as const satisfies SchemaRef;
 
-export const snapshotSchema: Record<string, unknown> = JSON.parse(
-  readFileSync(
-    new URL("../schemas/gh-wait.snapshot.schema.json", import.meta.url),
-    "utf8",
-  ),
-) as Record<string, unknown>;
+export const snapshotSchema: Record<string, unknown> =
+  snapshotSchemaJson as Record<string, unknown>;
 
 /** Shared shape of a Parley-vous JSONL history record observed by gh-wait-view. */
 export type HistoryRecord = {

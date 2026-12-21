@@ -34,11 +34,11 @@ it("resolves parley-vous/write to the pinned package's source", () => {
   );
 });
 
-it("declares every runtime dependency of the pinned parley-vous package on @flyingrobots/gh-wait", () => {
+it("declares every dependency of the pinned parley-vous package in root devDependencies for bundling and tests", () => {
   // The repository root is a private workspace, so Bun installs none of the
-  // package's own dependencies; @flyingrobots/gh-wait must declare them with
-  // the same specs so the bundled npm binary resolves them at runtime.
-  const ours = read("packages/gh-wait/package.json").dependencies ?? {};
+  // pinned parley-vous package's own dependencies unless root devDependencies
+  // declares them with matching specs.
+  const ours = read("package.json").devDependencies ?? {};
   const parleyDeps =
     read("node_modules/parley-vous/packages/parley-vous/package.json")
       .dependencies ?? {};
@@ -46,10 +46,13 @@ it("declares every runtime dependency of the pinned parley-vous package on @flyi
     expect([name, ours[name]]).toEqual([name, spec]);
 });
 
-it("keeps @flyingrobots/bijou and parley-vous out of @flyingrobots/gh-wait runtime dependencies", () => {
+it("keeps @flyingrobots/bijou, parley-vous, ajv, and bundled secret-shapes out of @flyingrobots/gh-wait runtime dependencies", () => {
   const deps = Object.keys(
     read("packages/gh-wait/package.json").dependencies ?? {},
   );
   expect(deps.some((d) => d.startsWith("@flyingrobots/bijou"))).toBe(false);
   expect(deps).not.toContain("parley-vous");
+  expect(deps).not.toContain("@flyingrobots/secret-shapes");
+  expect(deps).not.toContain("ajv");
+  expect(deps).not.toContain("ajv-formats");
 });

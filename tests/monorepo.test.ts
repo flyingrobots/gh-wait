@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { builtinModules } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import {
   SNAPSHOT_SCHEMA_REF,
@@ -76,5 +77,60 @@ describe("monorepo lock-step versioning and shared schema package", () => {
     expect(snapshotSchema.$id).toBe(
       "https://flyingrobots.dev/parley-vous/schemas/gh-wait.snapshot/1.1.0",
     );
+  });
+
+  test("workspace root stays private and all three publishable packages declare Node >=22", () => {
+    const rootPkg = JSON.parse(
+      readFileSync(join(ROOT, "package.json"), "utf8"),
+    ) as { private?: boolean };
+    expect(rootPkg.private).toBe(true);
+
+    for (const pkgDir of PACKAGES) {
+      const pkg = JSON.parse(
+        readFileSync(join(ROOT, pkgDir, "package.json"), "utf8"),
+      ) as {
+        name: string;
+        private?: boolean;
+        engines?: { node?: string };
+        publishConfig?: { access?: string };
+      };
+      expect(pkg.name.startsWith("@flyingrobots/")).toBe(true);
+      expect(pkg.private).not.toBe(true);
+      expect(pkg.engines?.node).toBe(">=22");
+      expect(pkg.publishConfig?.access).toBe("public");
+    }
+  });
+
+  test("built CLI dist/main.js external imports match package.json dependencies 1-to-1", () => {
+    const importRe =
+      /(?:^|\n)\s*import\s+[\s\S]*?\s+from\s+["']([^"']+)["']\s*;/g;
+    for (const pkgDir of ["packages/gh-wait", "packages/gh-wait-view"]) {
+      const pkg = JSON.parse(
+        readFileSync(join(ROOT, pkgDir, "package.json"), "utf8"),
+      ) as { dependencies?: Record<string, string> };
+      const declared = Object.keys(pkg.dependencies ?? {}).sort();
+      for (const spec of Object.values(pkg.dependencies ?? {})) {
+        expect(spec.startsWith("github:")).toBe(false);
+      }
+
+      const builtins = new Set(builtinModules);
+      const dist = readFileSync(join(ROOT, pkgDir, "dist/main.js"), "utf8");
+      const imported = new Set<string>();
+      for (const m of dist.matchAll(importRe)) {
+        const target = m[1]!;
+        if (
+          target.startsWith("node:") ||
+          target.startsWith(".") ||
+          builtins.has(target)
+        ) {
+          continue;
+        }
+        const pkgName = target.startsWith("@")
+          ? target.split("/").slice(0, 2).join("/")
+          : target.split("/")[0]!;
+        imported.add(pkgName);
+      }
+      expect([...imported].sort()).toEqual(declared);
+    }
   });
 });

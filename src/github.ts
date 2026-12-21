@@ -14,6 +14,20 @@ const check = z.discriminatedUnion("__typename", [
     status: z.string(),
     conclusion: z.string().nullable(),
     startedAt: z.string().nullable().optional(),
+    checkSuite: z
+      .object({
+        app: z.object({ slug: z.string() }).nullable().optional(),
+        workflowRun: z
+          .object({
+            runNumber: z.number().int(),
+            event: z.string(),
+            workflow: z.object({ name: z.string() }).nullable().optional(),
+          })
+          .nullable()
+          .optional(),
+      })
+      .nullable()
+      .optional(),
   }),
   z.object({
     __typename: z.literal("StatusContext"),
@@ -95,22 +109,36 @@ export function decode(t: Target, input: unknown): Snapshot {
       if (total !== undefined && total !== data.totalCount)
         throw Error("Page count changed");
       total = data.totalCount;
-      for (const c of data.nodes)
-        result.checks.push(
-          c.__typename === "CheckRun"
-            ? {
-                name: c.name,
-                state:
-                  c.status === "COMPLETED" && c.conclusion
-                    ? c.conclusion
-                    : "PENDING",
-                ...(c.startedAt ? { startedAt: c.startedAt } : {}),
-              }
-            : {
-                name: c.context,
-                state: c.state === "EXPECTED" ? "PENDING" : c.state,
-              },
-        );
+      for (const c of data.nodes) {
+        if (c.__typename === "CheckRun") {
+          const app = c.checkSuite?.app?.slug;
+          const wr = c.checkSuite?.workflowRun;
+          const workflow = wr?.workflow?.name;
+          const suite =
+            app && workflow && wr && wr.event
+              ? {
+                  app,
+                  workflow,
+                  event: wr.event,
+                  runNumber: wr.runNumber,
+                }
+              : undefined;
+          result.checks.push({
+            name: c.name,
+            state:
+              c.status === "COMPLETED" && c.conclusion
+                ? c.conclusion
+                : "PENDING",
+            ...(c.startedAt ? { startedAt: c.startedAt } : {}),
+            ...(suite ? { suite } : {}),
+          });
+        } else {
+          result.checks.push({
+            name: c.context,
+            state: c.state === "EXPECTED" ? "PENDING" : c.state,
+          });
+        }
+      }
     }
   }
   if (
@@ -123,7 +151,7 @@ export function decode(t: Target, input: unknown): Snapshot {
 export async function inspect(t: Target, signal: AbortSignal) {
   const fields = t.by
     ? "reviews(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{state author{login} commit{oid}}}"
-    : "commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion startedAt} ... on StatusContext{context state}}}}}}}";
+    : "commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion startedAt checkSuite{app{slug} workflowRun{runNumber event workflow{name}}}} ... on StatusContext{context state}}}}}}}";
   const query =
     "query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){headRefOid state " +
     fields +

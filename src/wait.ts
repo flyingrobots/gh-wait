@@ -8,8 +8,20 @@ export type Target = {
   /** Check names that must report on this revision before any decision. */
   expect?: string[];
 };
-/** One check on the revision: its name, its state or conclusion, and optional start time. */
-export type Check = { name: string; state: string; startedAt?: string };
+/** Workflow-run identity used to detect superseded runs of the same job on one commit. */
+export type CheckSuiteIdentity = {
+  app: string;
+  workflow: string;
+  event: string;
+  runNumber: number;
+};
+/** One check on the revision: its name, its state or conclusion, and optional start/run metadata. */
+export type Check = {
+  name: string;
+  state: string;
+  startedAt?: string;
+  suite?: CheckSuiteIdentity;
+};
 export type Snapshot = {
   head: string;
   state: "OPEN" | "CLOSED" | "MERGED";
@@ -103,6 +115,31 @@ export function missingNames(target: Target, s: Snapshot): string[] {
 export function missing(target: Target, s: Snapshot): number {
   return missingNames(target, s).length;
 }
+/**
+ * Keep only the latest workflow run for checks that carry full `suite` provenance
+ * (`app`, `workflow`, `event`, `runNumber`). Checks without provenance, or from
+ * different apps/workflows/events, are always retained so supersession is never guessed.
+ */
+export function effectiveChecks(checks: Check[]): Check[] {
+  const maxRun = new Map<string, number>();
+  const keyOf = (c: Check) =>
+    c.suite
+      ? `${c.suite.app}\0${c.suite.workflow}\0${c.suite.event}\0${c.name}`
+      : undefined;
+  for (const c of checks) {
+    const key = keyOf(c);
+    if (!key || !c.suite) continue;
+    const prev = maxRun.get(key);
+    if (prev === undefined || c.suite.runNumber > prev) {
+      maxRun.set(key, c.suite.runNumber);
+    }
+  }
+  return checks.filter((c) => {
+    const key = keyOf(c);
+    if (!key || !c.suite) return true;
+    return c.suite.runNumber === maxRun.get(key);
+  });
+}
 export function decide(target: Target, s: Snapshot): Outcome | "waiting" {
   if (s.head !== target.head) return "superseded";
   if (s.state !== "OPEN") return "closed";
@@ -119,7 +156,7 @@ export function decide(target: Target, s: Snapshot): Outcome | "waiting" {
   // register, so the reported set alone cannot show the run is complete.
   // Named expectations close that gap.
   if (missing(target, s)) return "waiting";
-  const states = s.checks.map((c) => c.state);
+  const states = effectiveChecks(s.checks).map((c) => c.state);
   if (!states.length || states.includes("PENDING")) return "waiting";
   if (states.some((c) => !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c)))
     return "failed";

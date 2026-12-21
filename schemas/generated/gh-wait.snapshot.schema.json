@@ -31,7 +31,10 @@
     },
     "_schema": {
       "type": "object",
-      "required": ["id", "version"],
+      "required": [
+        "id",
+        "version"
+      ],
       "additionalProperties": false,
       "properties": {
         "id": {
@@ -67,7 +70,11 @@
       "type": "string"
     },
     "trigger": {
-      "enum": ["attach", "event", "stop"]
+      "enum": [
+        "attach",
+        "event",
+        "stop"
+      ]
     },
     "count": {
       "type": "integer",
@@ -81,7 +88,10 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["name", "state"],
+        "required": [
+          "name",
+          "state"
+        ],
         "properties": {
           "name": {
             "type": "string",
@@ -123,7 +133,10 @@
     },
     "eta": {
       "type": "object",
-      "required": ["sample_count", "basis"],
+      "required": [
+        "sample_count",
+        "basis"
+      ],
       "properties": {
         "remaining_seconds": {
           "type": "integer",

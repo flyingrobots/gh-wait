@@ -1,0 +1,21 @@
+{
+  "sdl": {
+    "path": "spec/gh-wait.graphql",
+    "sha256": "be31c2a68c2c7db7327ce82055edbf2518bd3295c9d1ddb0dcc86ab694c7459d"
+  },
+  "dockerfile": {
+    "path": "spec/generate/Dockerfile",
+    "sha256": "d4a3be447c75aba803ee2619d65b60843ebf2d60ce1e76d11cff518b378f6492"
+  },
+  "generators": {
+    "wesley": "0.3.0-alpha.4",
+    "wesleyParleyVous": "0.1.0-alpha.3"
+  },
+  "schemas": {
+    "schemas/generated/gh-wait.snapshot.schema.json": "289f4f60d7722b0b48afce9cd6606dab65f547e2d9cac7071f6cfe5d9d276653"
+  },
+  "typescript": {
+    "path": "src/generated/messages.ts",
+    "sha256": "734eaffa0b06b48e83696ece2f9e3ee5c03b5b82658811ef6da52f67afca32fe"
+  }
+}

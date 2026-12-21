@@ -52,3 +52,23 @@ jobs:
       - name: Run tests
         working-directory: gh-wait
         run: bun test
+
+  generate:
+    name: Verify generated schemas
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out gh-wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gh-wait
+          persist-credentials: false
+
+      - name: Install pinned Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
+
+      - name: Verify committed schemas match hermetic Wesley generation
+        working-directory: gh-wait
+        run: bun run generate:check

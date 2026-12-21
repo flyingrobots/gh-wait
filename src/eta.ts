@@ -124,9 +124,16 @@ export function computeEta(
   waitStartedAtMs?: number,
 ): EtaEstimate | undefined {
   const estimated = items.filter(
-    (item) =>
-      typeof item.estimated_seconds === "number" &&
-      typeof item.sample_count === "number",
+    (
+      item,
+    ): item is PendingItem & {
+      estimated_seconds: number | bigint;
+      sample_count: number | bigint;
+    } =>
+      (typeof item.estimated_seconds === "number" ||
+        typeof item.estimated_seconds === "bigint") &&
+      (typeof item.sample_count === "number" ||
+        typeof item.sample_count === "bigint"),
   );
   if (!estimated.length) return undefined;
   let remaining = 0;
@@ -137,12 +144,12 @@ export function computeEta(
   let minSampleCount = Infinity;
   let basis = estimated[0]!.basis ?? "recent completed runs";
   for (const item of estimated) {
-    const elapsed = item.elapsed_seconds ?? 0;
-    const itemRem = Math.max(0, item.estimated_seconds! - elapsed);
-    const itemP90Rem = Math.max(
-      itemRem,
-      (item.p90_seconds ?? item.estimated_seconds!) - elapsed,
-    );
+    const elapsed = Number(item.elapsed_seconds ?? 0);
+    const estSeconds = Number(item.estimated_seconds);
+    const p90Seconds = Number(item.p90_seconds ?? item.estimated_seconds);
+    const sampleCount = Number(item.sample_count);
+    const itemRem = Math.max(0, estSeconds - elapsed);
+    const itemP90Rem = Math.max(itemRem, p90Seconds - elapsed);
     totalRemaining += itemRem;
     if (
       itemRem > bottleneckRemaining ||
@@ -154,8 +161,7 @@ export function computeEta(
     }
     if (itemRem > remaining) remaining = itemRem;
     if (itemP90Rem > p90Remaining) p90Remaining = itemP90Rem;
-    if (item.sample_count! < minSampleCount)
-      minSampleCount = item.sample_count!;
+    if (sampleCount < minSampleCount) minSampleCount = sampleCount;
     if (item.basis) basis = item.basis;
   }
   const share =

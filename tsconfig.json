@@ -10,5 +10,5 @@
     "noImplicitOverride":true,"resolveJsonModule":true,"types":["bun"],
     "paths":{"parley-vous/write":["./node_modules/parley-vous/packages/parley-vous/src/write/index.ts"]}
   },
-  "include":["src","tests","experiments"]
+  "include":["src","tests","scripts","experiments"]
 }

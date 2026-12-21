@@ -11,9 +11,14 @@
   "scripts": {
     "test": "bun test",
     "check": "tsc -p tsconfig.writer.json && tsc -p tsconfig.check.json",
-    "generate": "mkdir -p schemas/generated src/generated && wesley schema lower --schema spec/gh-wait.graphql --json | wesley-parley-vous json-schema --out schemas/generated/ && wesley schema lower --schema spec/gh-wait.graphql --json | wesley-parley-vous typescript --out src/generated/messages.ts",
-    "format": "prettier --write src tests schemas",
-    "lint": "prettier --check src tests schemas"
+    "generate": "bun run scripts/generate.ts",
+    "generate:check": "bun run scripts/generate.ts --check",
+    "format": "prettier --write src tests schemas scripts",
+    "lint": "prettier --check src tests schemas scripts"
+  },
+  "config": {
+    "wesley": "0.3.0-alpha.4",
+    "wesleyParleyVous": "0.1.0-alpha.3"
   },
   "dependencies": {
     "@flyingrobots/bijou": "7.2.0",

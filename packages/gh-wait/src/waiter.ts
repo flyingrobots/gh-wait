@@ -116,6 +116,7 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
             last = s;
             if (decide(target, s) === "waiting") publish("waiting", why);
           },
+          { signal },
         );
       } catch {
         result = "unavailable";

@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
   checkFresh,
+  CLI_DIR,
+  CLI_SDL,
   DOCKERFILE,
   MANIFEST,
   MESSAGES_TS,
@@ -26,10 +28,15 @@ function copyFixtureTree(): string {
   for (const rel of [
     "package.json",
     SDL,
+    CLI_SDL,
     DOCKERFILE,
     MANIFEST,
     MESSAGES_TS,
     `${SCHEMAS_DIR}/gh-wait.snapshot.schema.json`,
+    `${CLI_DIR}/cli.parser.ts`,
+    `${CLI_DIR}/cli.provenance.json`,
+    `${CLI_DIR}/cli.schemas.ts`,
+    `${CLI_DIR}/cli.types.ts`,
   ]) {
     const dest = join(dir, rel);
     mkdirSync(dirname(dest), { recursive: true });
@@ -39,14 +46,15 @@ function copyFixtureTree(): string {
 }
 
 describe("schema generation toolchain", () => {
-  test("committed generated artifacts match spec/gh-wait.graphql and manifest", () => {
+  test("committed generated artifacts match SDLs and manifest", () => {
     expect(checkFresh(ROOT)).toEqual([]);
   });
 
-  test("package.json pins exact wesley and wesleyParleyVous versions", () => {
+  test("package.json pins exact wesley, wesleyParleyVous, and wesleyCliRev", () => {
     const cfg = readConfig(ROOT);
     expect(cfg.wesley).toMatch(/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
     expect(cfg.wesleyParleyVous).toMatch(/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
+    expect(cfg.wesleyCliRev).toMatch(/^[0-9a-f]{40}$/);
   });
 
   test("spec/generate/Dockerfile preserves hermeticity invariants", () => {
@@ -70,11 +78,14 @@ describe("schema generation toolchain", () => {
       'cargo install wesley-parley-vous --locked --version "=${WESLEY_PARLEY_VOUS}"',
     );
     expect(dockerfile).toContain(
+      'cargo install --git https://github.com/flyingrobots/wesley-cli --rev "${WESLEY_CLI_REV}" --locked wesley-cli-bin',
+    );
+    expect(dockerfile).toContain(
       'RUN --network=none test "$(ls /sys/class/net)" = lo',
     );
   });
 
-  test("checkFresh flags hand-edited SDL, schema, TypeScript, Dockerfile, config, and extra files", () => {
+  test("checkFresh flags hand-edited SDL, CLI SDL, schema, TypeScript, CLI parser, Dockerfile, config, and extra files", () => {
     const cases: Array<{
       name: string;
       mutate: (dir: string) => void;
@@ -86,6 +97,11 @@ describe("schema generation toolchain", () => {
         expectedCode: "sdl.stale",
       },
       {
+        name: "edited CLI SDL",
+        mutate: (dir) => writeFileSync(join(dir, CLI_SDL), "# mutated\n"),
+        expectedCode: "cli_sdl.stale",
+      },
+      {
         name: "edited Dockerfile",
         mutate: (dir) => writeFileSync(join(dir, DOCKERFILE), "# mutated\n"),
         expectedCode: "dockerfile.stale",
@@ -95,7 +111,11 @@ describe("schema generation toolchain", () => {
         mutate: (dir) => {
           const pkgPath = join(dir, "package.json");
           const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
-            config: { wesley: string; wesleyParleyVous: string };
+            config: {
+              wesley: string;
+              wesleyParleyVous: string;
+              wesleyCliRev: string;
+            };
           };
           pkg.config.wesley = "9.9.9";
           writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
@@ -116,6 +136,12 @@ describe("schema generation toolchain", () => {
         mutate: (dir) =>
           writeFileSync(join(dir, MESSAGES_TS), "export interface Broken {}\n"),
         expectedCode: "typescript.stale",
+      },
+      {
+        name: "hand-edited CLI parser",
+        mutate: (dir) =>
+          writeFileSync(join(dir, CLI_DIR, "cli.parser.ts"), "// tampered\n"),
+        expectedCode: "cli.stale",
       },
       {
         name: "unrecorded schema file",

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { GhWaitSnapshot, SchemaRef } from "./generated/messages.js";
+import type { GhWaitSnapshot, SchemaRef } from "./generated/messages.ts";
 
 export type {
   EtaEstimate,
@@ -7,7 +7,24 @@ export type {
   Line,
   PendingItem,
   SchemaRef,
-} from "./generated/messages.js";
+} from "./generated/messages.ts";
+
+export { parseCli, renderUsage } from "./generated/cli/cli.parser.ts";
+export {
+  commandArgSchemas,
+  invocationSchema,
+  resultSchemas,
+} from "./generated/cli/cli.schemas.ts";
+export type {
+  ChecksArgs,
+  CliAction,
+  CliArgs,
+  CliDiagnostic,
+  CliError,
+  ParseResult,
+  ReviewArgs,
+  ViewArgs,
+} from "./generated/cli/cli.types.ts";
 
 export const SNAPSHOT_SCHEMA_REF = {
   id: "gh-wait.snapshot",

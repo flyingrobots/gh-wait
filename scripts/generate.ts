@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
-// Generates gh-wait's JSON Schema and TypeScript message types from spec/gh-wait.graphql
-// through the hermetic Docker image spec/generate/Dockerfile, and checks that committed
-// artifacts match the SDL and pinned generator versions.
+// Generates gh-wait's JSON Schema, Parley-vous TypeScript message types, and
+// shared Wesley CLI TypeScript parser/types from spec/gh-wait.graphql and
+// spec/gh-wait-cli.graphql through the hermetic Docker image
+// spec/generate/Dockerfile, and checks that committed artifacts match.
 //
 //   bun run generate                       build the hermetic image and write outputs + manifest
 //   bun run generate:check                 build the image and compare outputs byte-for-byte (CI)
@@ -24,9 +25,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 export const SDL = "spec/gh-wait.graphql";
+export const CLI_SDL = "spec/gh-wait-cli.graphql";
 export const DOCKERFILE = "spec/generate/Dockerfile";
 export const SCHEMAS_DIR = "packages/gh-wait-schema/schemas";
 export const MESSAGES_TS = "packages/gh-wait-schema/src/generated/messages.ts";
+export const CLI_DIR = "packages/gh-wait-schema/src/generated/cli";
 export const MANIFEST = "packages/gh-wait-schema/schemas/manifest.json";
 
 export interface Problem {
@@ -38,26 +41,32 @@ export interface Problem {
 export interface GeneratorConfig {
   wesley: string;
   wesleyParleyVous: string;
+  wesleyCliRev: string;
 }
 
 export interface Manifest {
   sdl: { path: string; sha256: string };
+  cliSdl: { path: string; sha256: string };
   dockerfile: { path: string; sha256: string };
   generators: GeneratorConfig;
   schemas: Record<string, string>;
   typescript: { path: string; sha256: string };
+  cli: Record<string, string>;
 }
 
 export interface GeneratedOutput {
   sdl: Buffer;
+  cliSdl: Buffer;
   dockerfile: Buffer;
   generators: GeneratorConfig;
   schemas: Record<string, Buffer>;
   typescript: Buffer;
+  cli: Record<string, Buffer>;
 }
 
 const REGEN = "run `bun run generate` and commit what it writes";
 const SEMVER_EXACT = /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/;
+const GIT_SHA = /^[0-9a-f]{40}$/;
 
 export function sha256(buf: Buffer | string): string {
   return createHash("sha256").update(buf).digest("hex");
@@ -79,10 +88,14 @@ function isSymlink(root: string, relPath: string): boolean {
   }
 }
 
-function schemaPathsIn(dir: string, prefix: string): string[] {
+function filesIn(
+  dir: string,
+  prefix: string,
+  predicate: (name: string) => boolean,
+): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".schema.json"))
+    .filter((entry) => entry.isFile() && predicate(entry.name))
     .map((entry) => `${prefix}/${entry.name}`)
     .sort();
 }
@@ -101,28 +114,95 @@ export function readConfig(root: string): GeneratorConfig {
       );
     }
   }
+  const rev = cfg.wesleyCliRev;
+  if (typeof rev !== "string" || !GIT_SHA.test(rev)) {
+    throw new Error(
+      `package.json config.wesleyCliRev must be one 40-char git SHA, not ${JSON.stringify(rev)}`,
+    );
+  }
   return {
     wesley: cfg.wesley as string,
     wesleyParleyVous: cfg.wesleyParleyVous as string,
+    wesleyCliRev: rev,
   };
 }
 
-export function buildManifest(output: GeneratedOutput): Manifest {
-  const schemas: Record<string, string> = {};
-  for (const key of Object.keys(output.schemas).sort()) {
-    schemas[key] = sha256(output.schemas[key]!);
+function digestMap(files: Record<string, Buffer>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(files).sort()) {
+    out[key] = sha256(files[key]!);
   }
+  return out;
+}
+
+export function buildManifest(output: GeneratedOutput): Manifest {
   return {
     sdl: { path: SDL, sha256: sha256(output.sdl) },
+    cliSdl: { path: CLI_SDL, sha256: sha256(output.cliSdl) },
     dockerfile: { path: DOCKERFILE, sha256: sha256(output.dockerfile) },
     generators: { ...output.generators },
-    schemas,
+    schemas: digestMap(output.schemas),
     typescript: { path: MESSAGES_TS, sha256: sha256(output.typescript) },
+    cli: digestMap(output.cli),
   };
 }
 
 export function formatManifest(manifest: Manifest): string {
   return JSON.stringify(manifest, null, 2) + "\n";
+}
+
+function checkDirectoryFiles(
+  root: string,
+  dirRel: string,
+  recorded: Record<string, string>,
+  predicate: (name: string) => boolean,
+  codePrefix: string,
+): Problem[] {
+  const problems: Problem[] = [];
+  if (isSymlink(root, dirRel)) {
+    return [
+      {
+        code: `${codePrefix}.symlink`,
+        path: dirRel,
+        problem: `generated directory must not be a symlink`,
+      },
+    ];
+  }
+  const present = new Set(filesIn(join(root, dirRel), dirRel, predicate));
+  for (const [relPath, expectedDigest] of Object.entries(recorded)) {
+    if (isSymlink(root, relPath)) {
+      problems.push({
+        code: `${codePrefix}.symlink`,
+        path: relPath,
+        problem: `generated file must not be a symlink`,
+      });
+      continue;
+    }
+    const bytes = readBytes(root, relPath);
+    if (!bytes) {
+      problems.push({
+        code: `${codePrefix}.missing`,
+        path: relPath,
+        problem: `recorded in manifest but missing on disk; ${REGEN}`,
+      });
+    } else if (sha256(bytes) !== expectedDigest) {
+      problems.push({
+        code: `${codePrefix}.stale`,
+        path: relPath,
+        problem: `file does not match manifest (edited by hand or stale); ${REGEN}`,
+      });
+    }
+  }
+  for (const relPath of present) {
+    if (!(relPath in recorded)) {
+      problems.push({
+        code: `${codePrefix}.unrecorded`,
+        path: relPath,
+        problem: `file not recorded in manifest; ${REGEN}, or remove it`,
+      });
+    }
+  }
+  return problems;
 }
 
 export function checkFresh(root: string): Problem[] {
@@ -134,12 +214,16 @@ export function checkFresh(root: string): Problem[] {
     manifest = JSON.parse(rawManifest.toString("utf8")) as Manifest;
     if (
       !manifest?.sdl?.sha256 ||
+      !manifest?.cliSdl?.sha256 ||
       !manifest?.dockerfile?.sha256 ||
       !manifest?.generators?.wesley ||
       !manifest?.generators?.wesleyParleyVous ||
+      !manifest?.generators?.wesleyCliRev ||
       !manifest?.schemas ||
       typeof manifest.schemas !== "object" ||
-      !manifest?.typescript?.sha256
+      !manifest?.typescript?.sha256 ||
+      !manifest?.cli ||
+      typeof manifest.cli !== "object"
     ) {
       throw new Error("incomplete");
     }
@@ -159,6 +243,15 @@ export function checkFresh(root: string): Problem[] {
       code: "sdl.stale",
       path: SDL,
       problem: `the SDL does not match the manifest; ${REGEN}`,
+    });
+  }
+
+  const cliSdl = readBytes(root, CLI_SDL);
+  if (!cliSdl || sha256(cliSdl) !== manifest.cliSdl.sha256) {
+    problems.push({
+      code: "cli_sdl.stale",
+      path: CLI_SDL,
+      problem: `the CLI SDL does not match the manifest; ${REGEN}`,
     });
   }
 
@@ -183,7 +276,7 @@ export function checkFresh(root: string): Problem[] {
     return problems;
   }
 
-  for (const key of ["wesley", "wesleyParleyVous"] as const) {
+  for (const key of ["wesley", "wesleyParleyVous", "wesleyCliRev"] as const) {
     if (manifest.generators[key] !== cfg[key]) {
       problems.push({
         code: "generator.stale",
@@ -193,50 +286,19 @@ export function checkFresh(root: string): Problem[] {
     }
   }
 
-  if (isSymlink(root, SCHEMAS_DIR)) {
-    problems.push({
-      code: "schema.symlink",
-      path: SCHEMAS_DIR,
-      problem: `generated schema directory must not be a symlink`,
-    });
-  } else {
-    const present = new Set(
-      schemaPathsIn(join(root, SCHEMAS_DIR), SCHEMAS_DIR),
-    );
-    for (const [relPath, expectedDigest] of Object.entries(manifest.schemas)) {
-      if (isSymlink(root, relPath)) {
-        problems.push({
-          code: "schema.symlink",
-          path: relPath,
-          problem: `generated schema must not be a symlink`,
-        });
-        continue;
-      }
-      const bytes = readBytes(root, relPath);
-      if (!bytes) {
-        problems.push({
-          code: "schema.missing",
-          path: relPath,
-          problem: `recorded in manifest but missing on disk; ${REGEN}`,
-        });
-      } else if (sha256(bytes) !== expectedDigest) {
-        problems.push({
-          code: "schema.stale",
-          path: relPath,
-          problem: `file does not match manifest (edited by hand or stale); ${REGEN}`,
-        });
-      }
-    }
-    for (const relPath of present) {
-      if (!(relPath in manifest.schemas)) {
-        problems.push({
-          code: "schema.unrecorded",
-          path: relPath,
-          problem: `schema file not recorded in manifest; ${REGEN}, or remove it`,
-        });
-      }
-    }
-  }
+  problems.push(
+    ...checkDirectoryFiles(
+      root,
+      SCHEMAS_DIR,
+      manifest.schemas,
+      (name) => name.endsWith(".schema.json"),
+      "schema",
+    ),
+  );
+
+  problems.push(
+    ...checkDirectoryFiles(root, CLI_DIR, manifest.cli, () => true, "cli"),
+  );
 
   if (manifest.typescript.path !== MESSAGES_TS) {
     problems.push({
@@ -274,6 +336,7 @@ export function checkFresh(root: string): Problem[] {
 export function runDockerGenerate(root: string): GeneratedOutput {
   const generators = readConfig(root);
   const sdl = readFileSync(join(root, SDL));
+  const cliSdl = readFileSync(join(root, CLI_SDL));
   const dockerfile = readFileSync(join(root, DOCKERFILE));
   const outDir = mkdtempSync(join(tmpdir(), "gh-wait-generate-"));
 
@@ -290,6 +353,8 @@ export function runDockerGenerate(root: string): GeneratedOutput {
         `WESLEY=${generators.wesley}`,
         "--build-arg",
         `WESLEY_PARLEY_VOUS=${generators.wesleyParleyVous}`,
+        "--build-arg",
+        `WESLEY_CLI_REV=${generators.wesleyCliRev}`,
         "--target",
         "out",
         "--output",
@@ -314,11 +379,12 @@ export function runDockerGenerate(root: string): GeneratedOutput {
     }
 
     const outSchemasDir = join(outDir, "schemas");
-    const schemaFiles = schemaPathsIn(outSchemasDir, SCHEMAS_DIR);
+    const schemaFiles = filesIn(outSchemasDir, SCHEMAS_DIR, (n) =>
+      n.endsWith(".schema.json"),
+    );
     if (schemaFiles.length === 0) {
       throw new Error("generator produced no *.schema.json files");
     }
-
     const schemas: Record<string, Buffer> = {};
     for (const relPath of schemaFiles) {
       const name = relPath.slice(SCHEMAS_DIR.length + 1);
@@ -331,7 +397,18 @@ export function runDockerGenerate(root: string): GeneratedOutput {
     }
     const typescript = readFileSync(tsOutPath);
 
-    return { sdl, dockerfile, generators, schemas, typescript };
+    const outCliDir = join(outDir, "generated", "cli");
+    const cliFiles = filesIn(outCliDir, CLI_DIR, () => true);
+    if (cliFiles.length === 0) {
+      throw new Error("generator produced no generated/cli/* files");
+    }
+    const cli: Record<string, Buffer> = {};
+    for (const relPath of cliFiles) {
+      const name = relPath.slice(CLI_DIR.length + 1);
+      cli[relPath] = readFileSync(join(outCliDir, name));
+    }
+
+    return { sdl, cliSdl, dockerfile, generators, schemas, typescript, cli };
   } finally {
     rmSync(outDir, { recursive: true, force: true });
   }
@@ -354,26 +431,34 @@ export function compareGenerated(
     });
   }
 
-  const presentSchemas = new Set(
-    schemaPathsIn(join(root, SCHEMAS_DIR), SCHEMAS_DIR),
-  );
-  for (const [relPath, expectedBytes] of Object.entries(output.schemas)) {
-    const actualBytes = readBytes(root, relPath);
-    if (!actualBytes || !actualBytes.equals(expectedBytes)) {
+  for (const [dirRel, expectedMap, pred, prefix] of [
+    [
+      SCHEMAS_DIR,
+      output.schemas,
+      (n: string) => n.endsWith(".schema.json"),
+      "schema",
+    ],
+    [CLI_DIR, output.cli, () => true, "cli"],
+  ] as const) {
+    const present = new Set(filesIn(join(root, dirRel), dirRel, pred));
+    for (const [relPath, expectedBytes] of Object.entries(expectedMap)) {
+      const actualBytes = readBytes(root, relPath);
+      if (!actualBytes || !actualBytes.equals(expectedBytes)) {
+        problems.push({
+          code: `${prefix}.diff`,
+          path: relPath,
+          problem: `committed file differs from hermetic generation; ${REGEN}`,
+        });
+      }
+      present.delete(relPath);
+    }
+    for (const extra of present) {
       problems.push({
-        code: "schema.diff",
-        path: relPath,
-        problem: `committed schema differs from hermetic generation; ${REGEN}`,
+        code: `${prefix}.extra`,
+        path: extra,
+        problem: `file exists on disk but is not produced by the SDL; ${REGEN}`,
       });
     }
-    presentSchemas.delete(relPath);
-  }
-  for (const extra of presentSchemas) {
-    problems.push({
-      code: "schema.extra",
-      path: extra,
-      problem: `schema exists on disk but is not produced by the SDL; ${REGEN}`,
-    });
   }
 
   const actualTs = readBytes(root, MESSAGES_TS);
@@ -391,16 +476,22 @@ export function compareGenerated(
 function writeGenerated(root: string, output: GeneratedOutput): Manifest {
   const manifest = buildManifest(output);
   mkdirSync(join(root, SCHEMAS_DIR), { recursive: true });
+  mkdirSync(join(root, CLI_DIR), { recursive: true });
   mkdirSync(dirname(join(root, MESSAGES_TS)), { recursive: true });
 
-  // Remove stale generated schemas no longer emitted by the SDL.
-  for (const existing of schemaPathsIn(join(root, SCHEMAS_DIR), SCHEMAS_DIR)) {
-    if (!(existing in output.schemas)) {
-      unlinkSync(join(root, existing));
-    }
+  for (const existing of filesIn(join(root, SCHEMAS_DIR), SCHEMAS_DIR, (n) =>
+    n.endsWith(".schema.json"),
+  )) {
+    if (!(existing in output.schemas)) unlinkSync(join(root, existing));
+  }
+  for (const existing of filesIn(join(root, CLI_DIR), CLI_DIR, () => true)) {
+    if (!(existing in output.cli)) unlinkSync(join(root, existing));
   }
 
   for (const [relPath, bytes] of Object.entries(output.schemas)) {
+    writeFileSync(join(root, relPath), bytes);
+  }
+  for (const [relPath, bytes] of Object.entries(output.cli)) {
     writeFileSync(join(root, relPath), bytes);
   }
   writeFileSync(join(root, MESSAGES_TS), output.typescript);
@@ -456,15 +547,20 @@ function main(argv: string[]): number {
       return 1;
     }
     console.log(
-      `generate:check (hermetic, wesley ${output.generators.wesley}, wesley-parley-vous ${output.generators.wesleyParleyVous}): fresh`,
+      `generate:check (hermetic, wesley ${output.generators.wesley}, wesley-parley-vous ${output.generators.wesleyParleyVous}, wesley-cli ${output.generators.wesleyCliRev.slice(0, 8)}): fresh`,
     );
     return 0;
   }
 
   const manifest = writeGenerated(root, output);
-  const files = [...Object.keys(manifest.schemas), MESSAGES_TS, MANIFEST];
+  const files = [
+    ...Object.keys(manifest.schemas),
+    MESSAGES_TS,
+    ...Object.keys(manifest.cli),
+    MANIFEST,
+  ];
   console.log(
-    `generated ${files.length} files (wesley ${manifest.generators.wesley}, wesley-parley-vous ${manifest.generators.wesleyParleyVous}):`,
+    `generated ${files.length} files (wesley ${manifest.generators.wesley}, wesley-parley-vous ${manifest.generators.wesleyParleyVous}, wesley-cli ${manifest.generators.wesleyCliRev.slice(0, 8)}):`,
   );
   for (const f of files) console.log(`  ${f}`);
   return 0;

@@ -18,7 +18,8 @@
   },
   "config": {
     "wesley": "0.3.0-alpha.4",
-    "wesleyParleyVous": "0.1.0-alpha.3"
+    "wesleyParleyVous": "0.1.0-alpha.3",
+    "wesleyCliRev": "d64d694da7705982029a820ee00281ed28ab339c"
   },
   "devDependencies": {
     "@flyingrobots/gh-wait-schema": "0.1.0",

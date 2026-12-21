@@ -1,0 +1,60 @@
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
+#
+# Hermetic npm package build image for the gh-wait monorepo.
+# Includes the pinned Wesley toolchain (wesley, wesley-parley-vous, wesley-cli)
+# alongside pinned Bun and Node 22 so npm release artifacts are built, verified
+# against the GraphQL SDLs, and packed inside one self-contained container.
+#
+# Build tarballs:
+#   docker build -f Dockerfile.npm \
+#     --build-arg WESLEY=0.3.0-alpha.4 \
+#     --build-arg WESLEY_PARLEY_VOUS=0.1.0-alpha.3 \
+#     --build-arg WESLEY_CLI_REV=d64d694da7705982029a820ee00281ed28ab339c \
+#     --target tarballs --output type=local,dest=dist-tarballs .
+
+FROM rust@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS wesley-tools
+ARG WESLEY
+ARG WESLEY_PARLEY_VOUS
+ARG WESLEY_CLI_REV
+SHELL ["/bin/bash", "-eu", "-o", "pipefail", "-c"]
+RUN --network=none test -n "${WESLEY}" && test -n "${WESLEY_PARLEY_VOUS}" && test -n "${WESLEY_CLI_REV}"
+RUN cargo install wesley-cli --locked --version "=${WESLEY}" --root /opt/generators \
+ && cargo install wesley-parley-vous --locked --version "=${WESLEY_PARLEY_VOUS}" --root /opt/generators \
+ && cargo install --git https://github.com/flyingrobots/wesley-cli --rev "${WESLEY_CLI_REV}" --locked wesley-cli-bin --root /opt/generators
+
+FROM node:22-bookworm-slim AS build
+ARG BUN_VERSION=1.4.3
+SHELL ["/bin/bash", "-eu", "-o", "pipefail", "-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}"
+ENV PATH="/root/.bun/bin:/usr/local/bin:${PATH}"
+
+COPY --from=wesley-tools /opt/generators/bin/wesley /opt/generators/bin/wesley-parley-vous /opt/generators/bin/wesley-cli /usr/local/bin/
+
+WORKDIR /work
+COPY package.json bun.lock tsconfig.json tsconfig.check.json tsconfig.writer.json LICENSE .prettierignore ./
+COPY spec ./spec
+COPY schemas ./schemas
+COPY scripts ./scripts
+COPY packages ./packages
+
+RUN bun install --frozen-lockfile \
+ && bun run versions:check \
+ && bun run generate:check -- --offline \
+ && wesley schema lower --schema spec/gh-wait.graphql --json > /tmp/ir.json \
+ && mkdir -p /tmp/gen/schemas /tmp/gen/cli \
+ && wesley-parley-vous json-schema --ir /tmp/ir.json --out /tmp/gen/schemas \
+ && wesley-parley-vous typescript --ir /tmp/ir.json --out /tmp/gen/messages.ts \
+ && wesley-cli generate spec/gh-wait-cli.graphql --target typescript --out-dir /tmp/gen/cli \
+ && diff -u /tmp/gen/schemas/gh-wait.snapshot.schema.json packages/gh-wait-schema/schemas/gh-wait.snapshot.schema.json \
+ && diff -u /tmp/gen/messages.ts packages/gh-wait-schema/src/generated/messages.ts \
+ && diff -ru /tmp/gen/cli packages/gh-wait-schema/src/generated/cli \
+ && bun run build \
+ && mkdir -p /out \
+ && (cd packages/gh-wait-schema && npm pack --pack-destination /out) \
+ && (cd packages/gh-wait && npm pack --pack-destination /out) \
+ && (cd packages/gh-wait-view && npm pack --pack-destination /out)
+
+FROM scratch AS tarballs
+COPY --from=build /out/ /

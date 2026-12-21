@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Pack and verify without publishing to npm"
+        description: "Build and verify tarballs without publishing to npm"
         type: boolean
         default: true
 
@@ -21,19 +21,14 @@ concurrency:
 
 jobs:
   publish:
-    name: Build, verify, and publish to npm
+    name: Build in Wesley Docker image and publish to npm
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out gh-wait
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Install pinned Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.3
 
       - name: Install Node 22 for npm publish
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -41,37 +36,40 @@ jobs:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Verify lock-step versions
-        run: bun run versions:check
-
       - name: Verify tag matches lock-step version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           version=$(node -p "require('./package.json').version")
           test "${GITHUB_REF_NAME}" = "v${version}"
 
-      - name: Verify generated schemas hermetically
-        run: bun run generate:check
-
-      - name: Type check, lint, build, and test
+      - name: Build and verify npm tarballs inside Wesley Docker image
         run: |
-          bun run check
-          bun run lint
-          bun run build
-          bun test
+          wesley=$(node -p "require('./package.json').config.wesley")
+          wesley_pv=$(node -p "require('./package.json').config.wesleyParleyVous")
+          wesley_cli=$(node -p "require('./package.json').config.wesleyCliRev")
+          docker build -f Dockerfile.npm \
+            --build-arg "WESLEY=${wesley}" \
+            --build-arg "WESLEY_PARLEY_VOUS=${wesley_pv}" \
+            --build-arg "WESLEY_CLI_REV=${wesley_cli}" \
+            --target tarballs \
+            --output type=local,dest=dist-tarballs \
+            .
+          ls -la dist-tarballs
 
-      - name: Publish packages in lock-step dependency order
+      - name: Publish tarballs in lock-step dependency order
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          version=$(node -p "require('./package.json').version")
           DRY_RUN="${{ inputs.dry_run == true && 'true' || 'false' }}"
-          for dir in packages/gh-wait-schema packages/gh-wait packages/gh-wait-view; do
+          for pkg in \
+            "flyingrobots-gh-wait-schema-${version}.tgz" \
+            "flyingrobots-gh-wait-${version}.tgz" \
+            "flyingrobots-gh-wait-view-${version}.tgz"; do
             if [ "$DRY_RUN" = "true" ]; then
-              (cd "$dir" && npm pack --dry-run)
+              echo "dry-run: verified dist-tarballs/${pkg}"
+              tar -tzf "dist-tarballs/${pkg}"
             else
-              (cd "$dir" && npm publish --provenance --access public)
+              npm publish "dist-tarballs/${pkg}" --provenance --access public
             fi
           done

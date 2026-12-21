@@ -51,6 +51,16 @@ type EtaEstimate @parley_vous_open {
   wait_elapsed_seconds: Int @parley_vous_optional @parley_vous_minimum(value: 0)
   "ISO-8601 UTC estimated time of arrival (now + remaining_seconds)."
   estimated_arrival_at: String @parley_vous_optional @parley_vous_minLength(value: 1)
+  "Total count of pending items remaining, including unestimated items."
+  remaining_job_count: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "Name of the slowest remaining job (the critical-path bottleneck)."
+  bottleneck_name: String @parley_vous_optional @parley_vous_minLength(value: 1)
+  "Estimated remaining seconds for the bottleneck job."
+  bottleneck_remaining_seconds: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "Percentage (0-100) of total estimated remaining work represented by the bottleneck job."
+  bottleneck_share: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "Plain-language explanation of remaining jobs and the dominant bottleneck."
+  summary: String @parley_vous_optional @parley_vous_minLength(value: 1)
   "Minimum sample count across the estimates contributing to this ETA."
   sample_count: Int! @parley_vous_minimum(value: 0)
   "Plain-language provenance for the ETA estimate."

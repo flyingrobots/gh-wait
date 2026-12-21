@@ -10,6 +10,16 @@ export interface EtaEstimate {
   wait_elapsed_seconds?: number;
   /** ISO-8601 UTC estimated time of arrival (now + remaining_seconds). */
   estimated_arrival_at?: string;
+  /** Total count of pending items remaining, including unestimated items. */
+  remaining_job_count?: number;
+  /** Name of the slowest remaining job (the critical-path bottleneck). */
+  bottleneck_name?: string;
+  /** Estimated remaining seconds for the bottleneck job. */
+  bottleneck_remaining_seconds?: number;
+  /** Percentage (0-100) of total estimated remaining work represented by the bottleneck job. */
+  bottleneck_share?: number;
+  /** Plain-language explanation of remaining jobs and the dominant bottleneck. */
+  summary?: string;
   /** Minimum sample count across the estimates contributing to this ETA. */
   sample_count: number;
   /** Plain-language provenance for the ETA estimate. */

@@ -131,6 +131,9 @@ export function computeEta(
   if (!estimated.length) return undefined;
   let remaining = 0;
   let p90Remaining = 0;
+  let totalRemaining = 0;
+  let bottleneckName = estimated[0]!.name;
+  let bottleneckRemaining = -1;
   let minSampleCount = Infinity;
   let basis = estimated[0]!.basis ?? "recent completed runs";
   for (const item of estimated) {
@@ -140,12 +143,38 @@ export function computeEta(
       itemRem,
       (item.p90_seconds ?? item.estimated_seconds!) - elapsed,
     );
+    totalRemaining += itemRem;
+    if (
+      itemRem > bottleneckRemaining ||
+      (itemRem === bottleneckRemaining &&
+        item.name.localeCompare(bottleneckName) < 0)
+    ) {
+      bottleneckRemaining = itemRem;
+      bottleneckName = item.name;
+    }
     if (itemRem > remaining) remaining = itemRem;
     if (itemP90Rem > p90Remaining) p90Remaining = itemP90Rem;
     if (item.sample_count! < minSampleCount)
       minSampleCount = item.sample_count!;
     if (item.basis) basis = item.basis;
   }
+  const share =
+    totalRemaining > 0
+      ? Math.round((bottleneckRemaining / totalRemaining) * 100)
+      : undefined;
+  const remainingJobCount = items.length;
+  const shareSuffix =
+    typeof share === "number"
+      ? estimated.length < remainingJobCount
+        ? ` (${share}% of estimated work)`
+        : ` (${share}% of remaining work)`
+      : "";
+  const summary =
+    remainingJobCount === 1
+      ? `1 job remains; ${bottleneckName} (~${formatDuration(bottleneckRemaining)})`
+      : estimated.length < remainingJobCount
+        ? `${remainingJobCount} jobs remain (${estimated.length} estimated); ${bottleneckName} takes ~${formatDuration(bottleneckRemaining)}${shareSuffix}`
+        : `${remainingJobCount} jobs remain; ${bottleneckName} takes ~${formatDuration(bottleneckRemaining)}${shareSuffix}`;
   const basisText =
     estimated.length < items.length
       ? `${basis} (partial: ${estimated.length}/${items.length} pending items estimated)`
@@ -153,6 +182,11 @@ export function computeEta(
   const result: EtaEstimate = {
     remaining_seconds: remaining,
     p90_remaining_seconds: p90Remaining,
+    remaining_job_count: remainingJobCount,
+    bottleneck_name: bottleneckName,
+    bottleneck_remaining_seconds: bottleneckRemaining,
+    ...(typeof share === "number" ? { bottleneck_share: share } : {}),
+    summary,
     sample_count: minSampleCount,
     basis: basisText,
   };

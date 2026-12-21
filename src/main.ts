@@ -36,6 +36,7 @@ const tool = defineTool({
           remaining_seconds?: number;
           estimated_arrival_at?: string;
           sample_count?: number;
+          summary?: string;
         }
       | undefined;
     const waiting = line.waiting_for as { name: string }[] | undefined;
@@ -44,9 +45,10 @@ const tool = defineTool({
       const arrival = eta?.estimated_arrival_at
         ? `, ETA ${formatLocalEta(eta.estimated_arrival_at)}`
         : "";
+      const summary = eta?.summary ? `; ${eta.summary}` : "";
       const etaText =
         typeof eta?.remaining_seconds === "number"
-          ? `, ~${formatDuration(eta.remaining_seconds)} left${arrival}, n=${eta.sample_count}`
+          ? `, ~${formatDuration(eta.remaining_seconds)} left${arrival}, n=${eta.sample_count}${summary}`
           : "";
       return `${base} [${names}${etaText}]`;
     }

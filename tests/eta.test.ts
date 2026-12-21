@@ -84,6 +84,12 @@ describe("eta helpers", () => {
     expect(eta).toEqual({
       remaining_seconds: 600,
       p90_remaining_seconds: 900,
+      remaining_job_count: 3,
+      bottleneck_name: "Checks",
+      bottleneck_remaining_seconds: 600,
+      bottleneck_share: 87,
+      summary:
+        "3 jobs remain (2 estimated); Checks takes ~10m (87% of estimated work)",
       wait_started_at: "2026-12-20T12:04:00.000Z",
       wait_elapsed_seconds: 60,
       estimated_arrival_at: "2026-12-20T12:15:00.000Z",
@@ -138,6 +144,104 @@ describe("eta helpers", () => {
     expect(
       computeEta([{ name: "coderabbitai", state: "AWAITING_REVIEW" }]),
     ).toBeUndefined();
+  });
+
+  test("computeEta explains single-job wait", () => {
+    const eta = computeEta([
+      {
+        name: "checks",
+        state: "PENDING",
+        elapsed_seconds: 10,
+        estimated_seconds: 610,
+        sample_count: 5,
+        basis: "recent successful GitHub Actions jobs",
+      },
+    ]);
+    expect(eta?.remaining_job_count).toBe(1);
+    expect(eta?.bottleneck_name).toBe("checks");
+    expect(eta?.bottleneck_remaining_seconds).toBe(600);
+    expect(eta?.bottleneck_share).toBe(100);
+    expect(eta?.summary).toBe("1 job remains; checks (~10m)");
+  });
+
+  test("computeEta identifies dominant bottleneck across multiple jobs", () => {
+    const eta = computeEta([
+      {
+        name: "changelog",
+        state: "PENDING",
+        elapsed_seconds: 0,
+        estimated_seconds: 8,
+        sample_count: 4,
+        basis: "recent successful GitHub Actions jobs",
+      },
+      {
+        name: "checks",
+        state: "PENDING",
+        elapsed_seconds: 0,
+        estimated_seconds: 849,
+        sample_count: 4,
+        basis: "recent successful GitHub Actions jobs",
+      },
+    ]);
+    expect(eta?.remaining_job_count).toBe(2);
+    expect(eta?.bottleneck_name).toBe("checks");
+    expect(eta?.bottleneck_remaining_seconds).toBe(849);
+    expect(eta?.bottleneck_share).toBe(99);
+    expect(eta?.summary).toBe(
+      "2 jobs remain; checks takes ~14m (99% of remaining work)",
+    );
+  });
+
+  test("computeEta breaks ties deterministically and counts unestimated jobs", () => {
+    const eta = computeEta([
+      {
+        name: "zeta",
+        state: "PENDING",
+        elapsed_seconds: 0,
+        estimated_seconds: 120,
+        sample_count: 3,
+      },
+      {
+        name: "alpha",
+        state: "PENDING",
+        elapsed_seconds: 0,
+        estimated_seconds: 120,
+        sample_count: 3,
+      },
+      {
+        name: "CodeRabbit",
+        state: "PENDING",
+      },
+    ]);
+    expect(eta?.remaining_job_count).toBe(3);
+    expect(eta?.bottleneck_name).toBe("alpha");
+    expect(eta?.bottleneck_share).toBe(50);
+    expect(eta?.summary).toBe(
+      "3 jobs remain (2 estimated); alpha takes ~2m (50% of estimated work)",
+    );
+  });
+
+  test("computeEta omits bottleneck_share when all pending checks are overdue", () => {
+    const eta = computeEta([
+      {
+        name: "beta",
+        state: "PENDING",
+        elapsed_seconds: 120,
+        estimated_seconds: 60,
+        sample_count: 3,
+      },
+      {
+        name: "alpha",
+        state: "PENDING",
+        elapsed_seconds: 120,
+        estimated_seconds: 60,
+        sample_count: 3,
+      },
+    ]);
+    expect(eta?.remaining_seconds).toBe(0);
+    expect(eta?.bottleneck_name).toBe("alpha");
+    expect(eta?.bottleneck_share).toBeUndefined();
+    expect(eta?.summary).toBe("2 jobs remain; alpha takes ~0s");
   });
 
   test("generated Wesley JSON Schema accepts v1.1.0 snapshot with ETA fields", () => {

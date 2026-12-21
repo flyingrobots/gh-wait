@@ -150,6 +150,31 @@
           "minLength": 1,
           "description": "ISO-8601 UTC estimated time of arrival (now + remaining_seconds)."
         },
+        "remaining_job_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total count of pending items remaining, including unestimated items."
+        },
+        "bottleneck_name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name of the slowest remaining job (the critical-path bottleneck)."
+        },
+        "bottleneck_remaining_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Estimated remaining seconds for the bottleneck job."
+        },
+        "bottleneck_share": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Percentage (0-100) of total estimated remaining work represented by the bottleneck job."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Plain-language explanation of remaining jobs and the dominant bottleneck."
+        },
         "sample_count": {
           "type": "integer",
           "minimum": 0,

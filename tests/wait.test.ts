@@ -266,3 +266,126 @@ it("reads each check's name from check runs and status contexts", () => {
     { name: "CodeRabbit", state: "SUCCESS" },
   ]);
 });
+
+describe("superseded workflow runs on the same commit (#6)", () => {
+  const runNode = (
+    name: string,
+    runNumber: number,
+    conclusion: string | null,
+    opts?: {
+      app?: string;
+      workflow?: string;
+      event?: string;
+      status?: string;
+    },
+  ) => ({
+    __typename: "CheckRun" as const,
+    name,
+    status: opts?.status ?? (conclusion ? "COMPLETED" : "IN_PROGRESS"),
+    conclusion,
+    checkSuite: {
+      app: { slug: opts?.app ?? "github-actions" },
+      workflowRun: {
+        runNumber,
+        event: opts?.event ?? "pull_request",
+        workflow: { id: opts?.workflow ?? "CI", name: opts?.workflow ?? "CI" },
+      },
+    },
+  });
+
+  const oid = checks.head;
+  const snapPages = (pages: unknown[][]) => {
+    const totalCount = pages.reduce((n, p) => n + p.length, 0);
+    return pages.map((nodes) => ({
+      data: {
+        repository: {
+          pullRequest: {
+            headRefOid: oid,
+            state: "OPEN",
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    oid,
+                    statusCheckRollup: { contexts: { totalCount, nodes } },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    }));
+  };
+
+  it("canceled run superseded by successful runs passes in any order and across pages", () => {
+    const r1 = runNode("Rust (fmt, clippy, test)", 1204, "CANCELLED");
+    const r2 = runNode("Rust (fmt, clippy, test)", 1205, "SUCCESS");
+    const r3 = runNode("Rust (fmt, clippy, test)", 1206, "SUCCESS");
+    const withExpect = { ...checks, expect: ["Rust (fmt, clippy, test)"] };
+    for (const pages of [[[r1, r2, r3]], [[r3, r1, r2]], [[r1], [r2], [r3]]]) {
+      const s = decode(withExpect, snapPages(pages));
+      expect(decide(checks, s)).toBe("passed");
+      expect(decide(withExpect, s)).toBe("passed");
+    }
+  });
+
+  it("latest run canceled still fails and latest run pending waits", () => {
+    const canceledLatest = decode(
+      checks,
+      snapPages([
+        [runNode("Rust", 1204, "SUCCESS"), runNode("Rust", 1205, "CANCELLED")],
+      ]),
+    );
+    expect(decide(checks, canceledLatest)).toBe("failed");
+
+    const pendingLatest = decode(
+      checks,
+      snapPages([
+        [
+          runNode("Rust", 1204, "CANCELLED"),
+          runNode("Rust", 1205, null, { status: "IN_PROGRESS" }),
+        ],
+      ]),
+    );
+    expect(decide(checks, pendingLatest)).toBe("waiting");
+  });
+
+  it("different workflow or app with the same check name cannot erase a failure", () => {
+    const s = decode(
+      checks,
+      snapPages([
+        [
+          runNode("check", 10, "FAILURE", { workflow: "Security" }),
+          runNode("check", 20, "SUCCESS", { workflow: "CI" }),
+        ],
+      ]),
+    );
+    expect(decide(checks, s)).toBe("failed");
+
+    const sApp = decode(
+      checks,
+      snapPages([
+        [
+          runNode("check", 10, "FAILURE", { app: "other-app" }),
+          runNode("check", 20, "SUCCESS", { app: "github-actions" }),
+        ],
+      ]),
+    );
+    expect(decide(checks, sApp)).toBe("failed");
+  });
+
+  it("same-name checks without suite provenance never drop failures", () => {
+    expect(
+      decide(checks, {
+        head: oid,
+        state: "OPEN",
+        checks: [
+          { name: "Rust", state: "CANCELLED" },
+          { name: "Rust", state: "SUCCESS" },
+        ],
+        reviews: [],
+      }),
+    ).toBe("failed");
+  });
+});

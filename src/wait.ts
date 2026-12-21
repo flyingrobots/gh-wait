@@ -8,8 +8,20 @@ export type Target = {
   /** Check names that must report on this revision before any decision. */
   expect?: string[];
 };
-/** One check on the revision: its name and its state or conclusion. */
-export type Check = { name: string; state: string };
+/** Workflow-run identity used to detect superseded runs of the same job on one commit. */
+export type CheckSuiteIdentity = {
+  app: string;
+  workflowId: string;
+  event: string;
+  runNumber: number;
+};
+/** One check on the revision: its name, its state or conclusion, and optional start/run metadata. */
+export type Check = {
+  name: string;
+  state: string;
+  startedAt?: string;
+  suite?: CheckSuiteIdentity;
+};
 export type Snapshot = {
   head: string;
   state: "OPEN" | "CLOSED" | "MERGED";
@@ -94,10 +106,48 @@ export function parse(command: string, args: string[]): Target {
     return { ...base, by: by.toLowerCase() };
   throw Error("Only review requires --by LOGIN; only checks takes --expect");
 }
+/** Expected check names that have not reported on the revision yet. */
+export function missingNames(target: Target, s: Snapshot): string[] {
+  const reported = new Set(s.checks.map((c) => c.name));
+  return (target.expect ?? []).filter((name) => !reported.has(name));
+}
 /** How many expected check names have not reported on the revision yet. */
 export function missing(target: Target, s: Snapshot): number {
-  const reported = new Set(s.checks.map((c) => c.name));
-  return (target.expect ?? []).filter((name) => !reported.has(name)).length;
+  return missingNames(target, s).length;
+}
+/**
+ * Compare Actions runs only within a workflow ID, event and job name.
+ * A repeated name in one run can represent distinct jobs. In that case
+ * keep the whole group rather than guessing which jobs replace each other.
+ */
+export function effectiveChecks(checks: Check[]): Check[] {
+  const groups = new Map<
+    string,
+    { latest: number; runs: Set<number>; ambiguous: boolean }
+  >();
+  const keyOf = (c: Check) =>
+    c.suite
+      ? `${c.suite.app}\0${c.suite.workflowId}\0${c.suite.event}\0${c.name}`
+      : undefined;
+  for (const c of checks) {
+    const key = keyOf(c);
+    if (!key || !c.suite) continue;
+    const run = c.suite.runNumber;
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { latest: run, runs: new Set([run]), ambiguous: false });
+    } else {
+      if (group.runs.has(run)) group.ambiguous = true;
+      group.runs.add(run);
+      group.latest = Math.max(group.latest, run);
+    }
+  }
+  return checks.filter((c) => {
+    const key = keyOf(c);
+    if (!key || !c.suite) return true;
+    const group = groups.get(key);
+    return !group || group.ambiguous || c.suite.runNumber === group.latest;
+  });
 }
 export function decide(target: Target, s: Snapshot): Outcome | "waiting" {
   if (s.head !== target.head) return "superseded";
@@ -115,7 +165,7 @@ export function decide(target: Target, s: Snapshot): Outcome | "waiting" {
   // register, so the reported set alone cannot show the run is complete.
   // Named expectations close that gap.
   if (missing(target, s)) return "waiting";
-  const states = s.checks.map((c) => c.state);
+  const states = effectiveChecks(s.checks).map((c) => c.state);
   if (!states.length || states.includes("PENDING")) return "waiting";
   if (states.some((c) => !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c)))
     return "failed";

@@ -77,7 +77,7 @@ function job(
     conclusion,
     checkSuite: {
       app: { slug },
-      workflowRun: { workflow: { id: workflow }, event, runNumber },
+      workflowRun: { workflow: { id: workflow, name: "CI" }, event, runNumber },
     },
   };
 }
@@ -111,10 +111,21 @@ it("counts only the current Actions job across pages in either order", async () 
       await wait(
         out.sink,
         t,
-        new FakePullRequest([history(old, job(1205, null)), result]),
+        new FakePullRequest([
+          history(job(1204, null), {
+            ...job(1205, null),
+            startedAt: "2020-01-01T00:00:00Z",
+          }),
+          result,
+        ]),
       );
       expect(out.results).toMatchObject([
-        { outcome: "waiting", count: 1, pending: 1 },
+        {
+          outcome: "waiting",
+          count: 1,
+          pending: 1,
+          waiting_for: [{ name: "ci", elapsed_seconds: expect.any(Number) }],
+        },
         { outcome: "passed", count: 1, pending: 0 },
       ]);
       expect(out.status()).toBe(0);
@@ -134,11 +145,29 @@ it("keeps a current cancellation or failure", async () => {
   }
 });
 
+it("does not supersede another workflow with the same display name", () => {
+  const result = history(
+    job(1, "FAILURE", "W_one"),
+    job(2, "SUCCESS", "W_two"),
+  );
+  expect(decide(target(), result)).toBe("failed");
+});
+
 it("keeps independent and ambiguous same-name failures", () => {
   const ok = job(2, "SUCCESS");
   const bad = job(1, "FAILURE");
   for (const other of [
-    job(1, "FAILURE", "Other"),
+    {
+      ...bad,
+      checkSuite: {
+        ...bad.checkSuite,
+        workflowRun: {
+          runNumber: 1,
+          event: "pull_request",
+          workflow: { name: "CI" },
+        },
+      },
+    },
     job(1, "FAILURE", "CI", "push"),
     job(1, "FAILURE", "CI", "pull_request", "other"),
     { ...bad, name: "other" },

@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyingrobots.dev/parley-vous/schemas/gh-wait.snapshot/1.1.0",
+  "title": "gh-wait snapshot",
+  "type": "object",
+  "required": [
+    "event",
+    "t",
+    "seq",
+    "run",
+    "_schema",
+    "outcome",
+    "pr",
+    "head",
+    "trigger",
+    "count",
+    "pending"
+  ],
+  "properties": {
+    "event": {
+      "const": "result"
+    },
+    "t": {
+      "type": "integer"
+    },
+    "seq": {
+      "type": "integer"
+    },
+    "run": {
+      "type": "string"
+    },
+    "_schema": {
+      "type": "object",
+      "required": ["id", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "const": "gh-wait.snapshot"
+        },
+        "version": {
+          "const": "1.1.0"
+        }
+      }
+    },
+    "outcome": {
+      "enum": [
+        "waiting",
+        "passed",
+        "failed",
+        "no_success",
+        "reviewed",
+        "superseded",
+        "closed",
+        "timeout",
+        "unavailable",
+        "disconnected",
+        "interrupted"
+      ]
+    },
+    "pr": {
+      "type": "string"
+    },
+    "head": {
+      "type": "string"
+    },
+    "actual": {
+      "type": "string"
+    },
+    "trigger": {
+      "enum": ["attach", "event", "stop"]
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "pending": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "waiting_for": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "state"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Name of the pending check, expected check, or reviewer."
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Observed state (e.g. PENDING, MISSING, AWAITING_REVIEW)."
+          },
+          "elapsed_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Elapsed seconds since this item started, when known."
+          },
+          "estimated_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Median historical duration in seconds, when enough samples exist."
+          },
+          "p90_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "90th-percentile historical duration in seconds, when enough samples exist."
+          },
+          "sample_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of completed historical runs used for the estimate."
+          },
+          "basis": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Plain-language provenance describing the sample set."
+          }
+        }
+      }
+    },
+    "eta": {
+      "type": "object",
+      "required": ["sample_count", "basis"],
+      "properties": {
+        "remaining_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Estimated remaining seconds until the slowest pending item finishes."
+        },
+        "p90_remaining_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "90th-percentile remaining seconds across pending items with estimates."
+        },
+        "wait_started_at": {
+          "type": "string",
+          "minLength": 1,
+          "description": "ISO-8601 UTC timestamp when this wait began."
+        },
+        "wait_elapsed_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Elapsed seconds since this wait began."
+        },
+        "estimated_arrival_at": {
+          "type": "string",
+          "minLength": 1,
+          "description": "ISO-8601 UTC estimated time of arrival (now + remaining_seconds)."
+        },
+        "remaining_job_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total count of pending items remaining, including unestimated items."
+        },
+        "bottleneck_name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name of the slowest remaining job (the critical-path bottleneck)."
+        },
+        "bottleneck_remaining_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Estimated remaining seconds for the bottleneck job."
+        },
+        "bottleneck_share": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Percentage (0-100) of total estimated remaining work represented by the bottleneck job."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Plain-language explanation of remaining jobs and the dominant bottleneck."
+        },
+        "sample_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Minimum sample count across the estimates contributing to this ETA."
+        },
+        "basis": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Plain-language provenance for the ETA estimate."
+        }
+      }
+    }
+  }
+}

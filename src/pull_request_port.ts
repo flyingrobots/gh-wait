@@ -1,3 +1,4 @@
+import type { DurationHistory } from "./eta.ts";
 import type { Snapshot, Target } from "./wait.ts";
 /** Why the waiter reads: a (re)subscription or a relevant change. */
 export type Trigger = "attach" | "event";
@@ -16,4 +17,9 @@ export interface PullRequestPort {
    * aborts.
    */
   events(target: Target, signal: AbortSignal): AsyncIterable<Trigger>;
+  /**
+   * Optional: reads completed run durations used for evidence-based ETA
+   * estimates. Implementations should degrade cleanly when unavailable.
+   */
+  history?(target: Target, signal: AbortSignal): Promise<DurationHistory>;
 }

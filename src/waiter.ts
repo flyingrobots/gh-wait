@@ -1,6 +1,7 @@
 import type { Run } from "parley-vous/write";
 import {
   decide,
+  effectiveChecks,
   exits,
   missing,
   type Target,
@@ -9,24 +10,36 @@ import {
 } from "./wait.ts";
 import { listen, type Trigger } from "./listen.ts";
 import { clockAction } from "./clock.ts";
+import { buildWaitingFor, computeEta, type DurationHistory } from "./eta.ts";
 import type { PullRequestPort } from "./pull_request_port.ts";
 /** The writer calls the waiter makes; a test can supply a recording fake. */
 export type Sink = Pick<Run, "result" | "error" | "end">;
-export const ref = { id: "gh-wait.snapshot", version: "1.0.0" };
+export const ref = { id: "gh-wait.snapshot", version: "1.1.0" };
 /**
  * Waits on one pinned revision through `port`, publishing each snapshot and
  * one terminal result to `run`.
  */
 export async function wait(run: Sink, target: Target, port: PullRequestPort) {
   let controller = new AbortController();
+  const waitStartedAtMs = Date.now();
   let last: Snapshot | undefined;
+  let history: DurationHistory | undefined;
   const publish = (outcome: Outcome | "waiting", trigger: Trigger | "stop") => {
-    const count = (target.by ? last?.reviews : last?.checks)?.length ?? 0;
+    const nowMs = Date.now();
+    const current = last && { ...last, checks: effectiveChecks(last.checks) };
+    const count = (target.by ? current?.reviews : current?.checks)?.length ?? 0;
     // An expected check that has not reported yet is pending too.
-    const pending = last
-      ? last.checks.filter((c) => c.state === "PENDING").length +
-        missing(target, last)
+    const pending = current
+      ? current.checks.filter((c) => c.state === "PENDING").length +
+        missing(target, current)
       : 0;
+    const waitingFor =
+      outcome === "waiting"
+        ? buildWaitingFor(target, current, history, nowMs)
+        : [];
+    const eta = waitingFor.length
+      ? computeEta(waitingFor, nowMs, waitStartedAtMs)
+      : undefined;
     run.result(
       {
         event: "result",
@@ -37,6 +50,8 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
         count,
         pending,
         ...(last ? { actual: last.head } : {}),
+        ...(waitingFor.length ? { waiting_for: waitingFor } : {}),
+        ...(eta ? { eta } : {}),
       },
       ref,
     );
@@ -68,6 +83,11 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
   let result: Outcome;
   let recovering = false;
   try {
+    if (port.history) {
+      history = await port
+        .history(target, controller.signal)
+        .catch(() => undefined);
+    }
     for (;;) {
       const { signal } = controller;
       try {

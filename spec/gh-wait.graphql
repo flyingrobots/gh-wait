@@ -1,0 +1,102 @@
+# gh-wait's output message schema in Wesley SDL.
+#
+# Single source of truth for `gh-wait.snapshot`:
+#   wesley schema lower --schema spec/gh-wait.graphql --json | wesley-parley-vous json-schema --out schemas/generated/
+#   wesley schema lower --schema spec/gh-wait.graphql --json | wesley-parley-vous typescript --out src/generated/messages.ts
+
+directive @parley_vous_message(id: String!, version: String!, title: String!) on OBJECT
+directive @parley_vous_int64 on SCALAR
+directive @parley_vous_optional on FIELD_DEFINITION
+directive @parley_vous_const(string: String, int: Int, bool: Boolean) on FIELD_DEFINITION
+directive @parley_vous_message_ref on FIELD_DEFINITION
+directive @parley_vous_enum(values: [String!]!) on FIELD_DEFINITION
+directive @parley_vous_open on OBJECT
+directive @parley_vous_closed on OBJECT
+directive @parley_vous_minLength(value: Int!) on FIELD_DEFINITION
+directive @parley_vous_minimum(value: Int!) on FIELD_DEFINITION
+
+"A signed 64-bit integer: POSIX milliseconds and counts."
+scalar Int64 @parley_vous_int64
+
+type SchemaRef @parley_vous_closed {
+  id: String!
+  version: String!
+}
+
+type PendingItem @parley_vous_open {
+  "Name of the pending check, expected check, or reviewer."
+  name: String! @parley_vous_minLength(value: 1)
+  "Observed state (e.g. PENDING, MISSING, AWAITING_REVIEW)."
+  state: String! @parley_vous_minLength(value: 1)
+  "Elapsed seconds since this item started, when known."
+  elapsed_seconds: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "Median historical duration in seconds, when enough samples exist."
+  estimated_seconds: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "90th-percentile historical duration in seconds, when enough samples exist."
+  p90_seconds: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "Number of completed historical runs used for the estimate."
+  sample_count: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "Plain-language provenance describing the sample set."
+  basis: String @parley_vous_optional @parley_vous_minLength(value: 1)
+}
+
+type EtaEstimate @parley_vous_open {
+  "Estimated remaining seconds until the slowest pending item finishes."
+  remaining_seconds: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "90th-percentile remaining seconds across pending items with estimates."
+  p90_remaining_seconds: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "ISO-8601 UTC timestamp when this wait began."
+  wait_started_at: String @parley_vous_optional @parley_vous_minLength(value: 1)
+  "Elapsed seconds since this wait began."
+  wait_elapsed_seconds: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "ISO-8601 UTC estimated time of arrival (now + remaining_seconds)."
+  estimated_arrival_at: String @parley_vous_optional @parley_vous_minLength(value: 1)
+  "Total count of pending items remaining, including unestimated items."
+  remaining_job_count: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "Name of the slowest remaining job (the critical-path bottleneck)."
+  bottleneck_name: String @parley_vous_optional @parley_vous_minLength(value: 1)
+  "Estimated remaining seconds for the bottleneck job."
+  bottleneck_remaining_seconds: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "Percentage (0-100) of total estimated remaining work represented by the bottleneck job."
+  bottleneck_share: Int @parley_vous_optional @parley_vous_minimum(value: 0)
+  "Plain-language explanation of remaining jobs and the dominant bottleneck."
+  summary: String @parley_vous_optional @parley_vous_minLength(value: 1)
+  "Minimum sample count across the estimates contributing to this ETA."
+  sample_count: Int! @parley_vous_minimum(value: 0)
+  "Plain-language provenance for the ETA estimate."
+  basis: String! @parley_vous_minLength(value: 1)
+}
+
+type GhWaitSnapshot
+  @parley_vous_message(id: "gh-wait.snapshot", version: "1.1.0", title: "gh-wait snapshot")
+  @parley_vous_open {
+  event: String! @parley_vous_const(string: "result")
+  t: Int64!
+  seq: Int64!
+  run: String!
+  _schema: SchemaRef! @parley_vous_message_ref
+  outcome: String!
+    @parley_vous_enum(
+      values: [
+        "waiting"
+        "passed"
+        "failed"
+        "no_success"
+        "reviewed"
+        "superseded"
+        "closed"
+        "timeout"
+        "unavailable"
+        "disconnected"
+        "interrupted"
+      ]
+    )
+  pr: String!
+  head: String!
+  actual: String @parley_vous_optional
+  trigger: String! @parley_vous_enum(values: ["attach", "event", "stop"])
+  count: Int! @parley_vous_minimum(value: 0)
+  pending: Int! @parley_vous_minimum(value: 0)
+  waiting_for: [PendingItem!] @parley_vous_optional
+  eta: EtaEstimate @parley_vous_optional
+}

@@ -1,8 +1,8 @@
 # gh-wait's output message schema in Wesley SDL.
 #
 # Single source of truth for `gh-wait.snapshot`:
-#   wesley schema lower --schema spec/gh-wait.graphql --json | wesley-parley-vous json-schema --out schemas/generated/
-#   wesley schema lower --schema spec/gh-wait.graphql --json | wesley-parley-vous typescript --out src/generated/messages.ts
+#   bun run generate        (hermetic Docker build via spec/generate/Dockerfile)
+#   bun run generate:check  (verify committed outputs match the SDL byte-for-byte)
 
 directive @parley_vous_message(id: String!, version: String!, title: String!) on OBJECT
 directive @parley_vous_int64 on SCALAR

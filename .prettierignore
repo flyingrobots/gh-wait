@@ -1,2 +1,3 @@
-src/generated/
-schemas/generated/
+packages/gh-wait-schema/src/generated/
+packages/gh-wait-schema/schemas/
+packages/*/dist/

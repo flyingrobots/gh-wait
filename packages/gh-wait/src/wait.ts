@@ -1,3 +1,5 @@
+import { parseCli } from "@flyingrobots/gh-wait-schema";
+
 export type Target = {
   url: string;
   repo: string;
@@ -42,20 +44,42 @@ export const exits = {
 };
 export type Outcome = keyof typeof exits;
 export function parse(command: string, args: string[]): Target {
-  const [url, ...rest] = args;
-  const match = url?.match(
+  if (command !== "checks" && command !== "review") {
+    throw Error("Only review requires --by LOGIN; only checks takes --expect");
+  }
+  const parsed = parseCli([command, ...args]);
+  if (!parsed.ok) {
+    throw Error(parsed.error.message);
+  }
+  if (
+    parsed.value.kind !== "command" ||
+    parsed.value.invocation.command === "view"
+  ) {
+    throw Error("Only review requires --by LOGIN; only checks takes --expect");
+  }
+  const invocation = parsed.value.invocation;
+  const { url, head, timeout } = invocation.args;
+  const match = url.match(
     /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)$/,
   );
   const repo = match?.[1];
   const number = Number(match?.[2]);
-  if (!url || !repo || !Number.isSafeInteger(number) || number > 2147483647)
+  if (!repo || !Number.isSafeInteger(number) || number > 2147483647)
     throw Error("Expected https://github.com/OWNER/REPO/pull/NUMBER");
-  const options = new Map<string, string>();
-  const expected: string[] = [];
-  for (let i = 0; i < rest.length; i += 2) {
-    const key = rest[i],
-      value = rest[i + 1];
-    if (key === "--expect" && value !== undefined) {
+  if (!/^[0-9a-f]{40}$/i.test(head))
+    throw Error("Give --head with the full commit SHA");
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 86400)
+    throw Error("Timeout must be 1 to 86400 seconds");
+  const base = {
+    url,
+    repo,
+    number,
+    head: head.toLowerCase(),
+    timeout,
+  };
+  if (invocation.command === "checks") {
+    const expected: string[] = [];
+    for (const value of invocation.args.expect ?? []) {
       // A check name GitHub can report: one line, at most 255 characters,
       // no surrounding spaces. A value starting with -- is a forgotten name
       // followed by the next flag, which would wait for a check that never
@@ -70,39 +94,11 @@ export function parse(command: string, args: string[]): Target {
           "Give each --expect check name once: one line, no surrounding spaces, not a flag",
         );
       expected.push(value);
-      continue;
     }
-    if (
-      !key ||
-      !value ||
-      !["--head", "--by", "--timeout"].includes(key) ||
-      options.has(key)
-    )
-      throw Error("Invalid or duplicate option");
-    options.set(key, value);
-  }
-  const head = options.get("--head");
-  if (!head || !/^[0-9a-f]{40}$/i.test(head))
-    throw Error("Give --head with the full commit SHA");
-  const seconds = options.get("--timeout") ?? "1800";
-  if (!/^[1-9]\d*$/.test(seconds) || Number(seconds) > 86400)
-    throw Error("Timeout must be 1 to 86400 seconds");
-  const base = {
-    url,
-    repo,
-    number,
-    head: head.toLowerCase(),
-    timeout: Number(seconds),
-  };
-  const by = options.get("--by");
-  if (command === "checks" && !by)
     return expected.length ? { ...base, expect: expected } : base;
-  if (
-    command === "review" &&
-    by &&
-    !expected.length &&
-    /^[a-z\d][a-z\d-]*(?:\[bot\])?$/i.test(by)
-  )
+  }
+  const by = invocation.args.by;
+  if (/^[a-z\d][a-z\d-]*(?:\[bot\])?$/i.test(by))
     return { ...base, by: by.toLowerCase() };
   throw Error("Only review requires --by LOGIN; only checks takes --expect");
 }

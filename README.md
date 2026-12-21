@@ -35,7 +35,7 @@ demo=$(mktemp -d)
   cd "${demo:?}" || exit 1
   test -x "$root/tests/fixtures/gh" || { echo "Run from the gh-wait root" >&2; exit 1; }
   PATH="$root/tests/fixtures:$PATH" SCENARIO=change PARLEY_VOUS_HISTORY="$demo/history" \
-    bun "$root/src/main.ts" checks https://github.com/example/widgets/pull/7 \
+    bun "$root/packages/gh-wait/src/main.ts" checks https://github.com/example/widgets/pull/7 \
     --head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --timeout 5 --human
 )
 ```
@@ -58,7 +58,7 @@ For a live repository, follow the [checks and review instructions](docs/topics/w
 Open the terminal viewer with Listing 4. It reads the saved history and a fictional two-task graph from the checkout.
 
 ```sh
-bun src/view/main.ts --history "${demo:?run Listing 2 first}/history" \
+bun packages/gh-wait-view/src/main.ts --history "${demo:?run Listing 2 first}/history" \
   --dag docs/examples/tasks.json --focus 'example/widgets#1'
 ```
 

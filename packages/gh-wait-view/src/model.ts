@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { HistoryRecord } from "@flyingrobots/gh-wait-schema";
 import {
   dagSlice,
   sanitizeTerminalText,
@@ -107,7 +108,7 @@ export function history(text: string) {
   for (const line of text.split("\n").slice(0, -1)) {
     if (!line) continue;
     try {
-      const r = entry.parse(JSON.parse(line));
+      const r: HistoryRecord = entry.parse(JSON.parse(line));
       const key = r.run + "/" + r.seq;
       if (seen.has(key)) continue;
       seen.add(key);

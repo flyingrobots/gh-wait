@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Files } from "../src/view/source.ts";
+import { Files } from "../packages/gh-wait-view/src/source.ts";
 
 it("keeps the last valid graph through bad writes while history rotates independently", () => {
   const dir = mkdtempSync(join(tmpdir(), "gh-view-"));

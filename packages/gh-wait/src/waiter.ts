@@ -1,4 +1,5 @@
 import type { Run } from "parley-vous/write";
+import { SNAPSHOT_SCHEMA_REF } from "@flyingrobots/gh-wait-schema";
 import {
   decide,
   effectiveChecks,
@@ -14,7 +15,7 @@ import { buildWaitingFor, computeEta, type DurationHistory } from "./eta.ts";
 import type { PullRequestPort } from "./pull_request_port.ts";
 /** The writer calls the waiter makes; a test can supply a recording fake. */
 export type Sink = Pick<Run, "result" | "error" | "end">;
-export const ref = { id: "gh-wait.snapshot", version: "1.1.0" };
+export const ref = SNAPSHOT_SCHEMA_REF;
 /**
  * Waits on one pinned revision through `port`, publishing each snapshot and
  * one terminal result to `run`.
@@ -115,6 +116,7 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
             last = s;
             if (decide(target, s) === "waiting") publish("waiting", why);
           },
+          { signal },
         );
       } catch {
         result = "unavailable";

@@ -1,5 +1,10 @@
 import { expect, it } from "bun:test";
-import { parseGraph, slice, moveFocus, history } from "../src/view/model.ts";
+import {
+  parseGraph,
+  slice,
+  moveFocus,
+  history,
+} from "../packages/gh-wait-view/src/model.ts";
 const id = (n: number) => "owner/repo#" + n;
 const graph = {
   nodes: [1, 2, 3, 4, 5, 6].map((n) => ({

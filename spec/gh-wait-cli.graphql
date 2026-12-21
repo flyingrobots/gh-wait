@@ -1,0 +1,103 @@
+# Shared CLI contract for gh-wait and gh-wait-view in Wesley CLI Canon SDL.
+#
+# Single source of truth for command-line parsing and argument types:
+#   bun run generate        (hermetic Docker build via spec/generate/Dockerfile)
+#   bun run generate:check  (verify committed outputs match the SDL byte-for-byte)
+
+schema
+  @cliTool(
+    name: "gh-wait"
+    version: "0.1.0"
+    intent: "Wait for GitHub pull request checks or reviews, or view saved wait history"
+  ) {
+  query: Query
+}
+
+type Query {
+  version: String!
+}
+
+directive @cliTool(name: String!, version: String!, intent: String!) on SCHEMA
+directive @cliCommand(
+  name: String!
+  intent: String!
+  idempotent: Boolean!
+  network: Boolean!
+  emits: [String!]! = []
+) on INPUT_OBJECT
+directive @pos(index: Int!, rest: Boolean = false) on INPUT_FIELD_DEFINITION
+directive @flag(name: String!, short: String) on INPUT_FIELD_DEFINITION
+directive @cliResult(id: String!, version: String!) on OBJECT
+
+"""Wait for all reported checks, and for each --expect NAME to report."""
+input ChecksArgs
+  @cliCommand(
+    name: "checks"
+    intent: "Wait for all reported checks, and for each --expect NAME to report"
+    idempotent: false
+    network: true
+    emits: ["GhWaitSnapshot"]
+  ) {
+  url: String! @pos(index: 0)
+  head: String! @flag(name: "--head")
+  expect: [String!] @flag(name: "--expect")
+  timeout: Int! = 1800 @flag(name: "--timeout")
+}
+
+"""Wait for a submitted review on this commit."""
+input ReviewArgs
+  @cliCommand(
+    name: "review"
+    intent: "Wait for a submitted review on this commit"
+    idempotent: false
+    network: true
+    emits: ["GhWaitSnapshot"]
+  ) {
+  url: String! @pos(index: 0)
+  head: String! @flag(name: "--head")
+  by: String! @flag(name: "--by")
+  timeout: Int! = 1800 @flag(name: "--timeout")
+}
+
+"""Inspect Parley-vous wait history beside an optional Taskalisk DAG."""
+input ViewArgs
+  @cliCommand(
+    name: "view"
+    intent: "Read saved wait events beside an optional Taskalisk dependency graph"
+    idempotent: true
+    network: false
+  ) {
+  history: String @flag(name: "--history")
+  dag: String @flag(name: "--dag")
+  focus: String @flag(name: "--focus")
+}
+
+enum WaitOutcome {
+  WAITING
+  PASSED
+  FAILED
+  NO_SUCCESS
+  REVIEWED
+  SUPERSEDED
+  CLOSED
+  TIMEOUT
+  UNAVAILABLE
+  DISCONNECTED
+  INTERRUPTED
+}
+
+enum WaitTrigger {
+  ATTACH
+  EVENT
+  STOP
+}
+
+type GhWaitSnapshot @cliResult(id: "gh-wait.snapshot", version: "1.1.0") {
+  actual: String
+  count: Int!
+  head: String!
+  outcome: WaitOutcome!
+  pending: Int!
+  pr: String!
+  trigger: WaitTrigger!
+}

@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
-import { decide, parse, type Snapshot } from "../src/wait.ts";
-import { decode } from "../src/github.ts";
-import { wait } from "../src/waiter.ts";
+import { decide, parse, type Snapshot } from "../packages/gh-wait/src/wait.ts";
+import { decode } from "../packages/gh-wait/src/github.ts";
+import { wait } from "../packages/gh-wait/src/waiter.ts";
 import { FakePullRequest, recordingSink } from "./fake_pull_request.ts";
 const head = "a".repeat(40);
 const url = "https://github.com/flyingrobots/gh-wait/pull/1";

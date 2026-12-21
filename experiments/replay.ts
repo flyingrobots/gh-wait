@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { checkRecord, SCHEMAS } from "parley-vous/write";
 import schemaV10 from "../schemas/wait.json";
-import schemaV11 from "../schemas/generated/gh-wait.snapshot.schema.json";
+import { snapshotSchema as schemaV11 } from "@flyingrobots/gh-wait-schema";
 const root = resolve(z.string().min(1).parse(process.argv[2]));
 const sha = "a".repeat(40);
 const url = "https://github.com/example/recovery/pull/1";

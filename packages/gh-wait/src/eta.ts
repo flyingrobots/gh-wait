@@ -1,4 +1,4 @@
-import type { EtaEstimate, PendingItem } from "./generated/messages.ts";
+import type { EtaEstimate, PendingItem } from "@flyingrobots/gh-wait-schema";
 import { missingNames, type Snapshot, type Target } from "./wait.ts";
 
 /** Historical completed durations (in seconds), keyed by check/workflow name. */

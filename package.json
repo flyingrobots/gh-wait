@@ -1,38 +1,35 @@
 {
-  "name": "gh-wait",
+  "name": "gh-wait-monorepo",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "bin": {
-    "gh-wait": "./src/main.ts",
-    "gh-wait-view": "./src/view/main.ts"
-  },
+  "workspaces": ["packages/*"],
   "scripts": {
+    "build": "bun run scripts/build.ts",
     "test": "bun test",
-    "check": "tsc -p tsconfig.writer.json && tsc -p tsconfig.check.json",
+    "check": "tsc -p tsconfig.writer.json && tsc -p tsconfig.check.json && tsc -p packages/gh-wait-schema/tsconfig.json --noEmit",
     "generate": "bun run scripts/generate.ts",
     "generate:check": "bun run scripts/generate.ts --check",
-    "format": "prettier --write src tests schemas scripts",
-    "lint": "prettier --check src tests schemas scripts"
+    "versions:check": "bun run scripts/versions.ts --check",
+    "versions:set": "bun run scripts/versions.ts --set",
+    "format": "prettier --write packages tests schemas scripts",
+    "lint": "prettier --check packages tests schemas scripts"
   },
   "config": {
     "wesley": "0.3.0-alpha.4",
-    "wesleyParleyVous": "0.1.0-alpha.3"
+    "wesleyParleyVous": "0.1.0-alpha.3",
+    "wesleyCliRev": "d64d694da7705982029a820ee00281ed28ab339c"
   },
-  "dependencies": {
-    "@flyingrobots/bijou": "7.2.0",
-    "@flyingrobots/bijou-node": "7.2.0",
-    "@flyingrobots/bijou-tui": "7.2.0",
+  "devDependencies": {
+    "@flyingrobots/gh-wait-schema": "0.1.0",
     "@flyingrobots/secret-shapes": "0.1.0",
+    "@types/bun": "^1.3.0",
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
     "parley-vous": "github:flyingrobots/parley-vous#e540b3217ae5bfba3bd0b7ad5826879e1b471ee4",
-    "zod": "4"
-  },
-  "devDependencies": {
-    "@types/bun": "^1.3.0",
+    "prettier": "^3.6.2",
     "typescript": "^5.9.3",
-    "prettier": "^3.6.2"
+    "zod": "4"
   }
 }

@@ -4,20 +4,48 @@
   "workspaces": {
     "": {
       "name": "gh-wait",
+      "devDependencies": {
+        "@flyingrobots/gh-wait-schema": "0.1.0",
+        "@flyingrobots/secret-shapes": "0.1.0",
+        "@types/bun": "^1.3.0",
+        "ajv": "^8.17.1",
+        "ajv-formats": "^3.0.1",
+        "parley-vous": "github:flyingrobots/parley-vous#e540b3217ae5bfba3bd0b7ad5826879e1b471ee4",
+        "prettier": "^3.6.2",
+        "typescript": "^5.9.3",
+        "zod": "4",
+      },
+    },
+    "packages/gh-wait": {
+      "name": "@flyingrobots/gh-wait",
+      "version": "0.1.0",
+      "bin": {
+        "gh-wait": "./dist/main.js",
+      },
+      "dependencies": {
+        "@flyingrobots/gh-wait-schema": "0.1.0",
+        "@flyingrobots/secret-shapes": "0.1.0",
+        "ajv": "^8.17.1",
+        "ajv-formats": "^3.0.1",
+        "zod": "4",
+      },
+    },
+    "packages/gh-wait-schema": {
+      "name": "@flyingrobots/gh-wait-schema",
+      "version": "0.1.0",
+    },
+    "packages/gh-wait-view": {
+      "name": "@flyingrobots/gh-wait-view",
+      "version": "0.1.0",
+      "bin": {
+        "gh-wait-view": "./dist/main.js",
+      },
       "dependencies": {
         "@flyingrobots/bijou": "7.2.0",
         "@flyingrobots/bijou-node": "7.2.0",
         "@flyingrobots/bijou-tui": "7.2.0",
-        "@flyingrobots/secret-shapes": "0.1.0",
-        "ajv": "^8.17.1",
-        "ajv-formats": "^3.0.1",
-        "parley-vous": "github:flyingrobots/parley-vous#e540b3217ae5bfba3bd0b7ad5826879e1b471ee4",
+        "@flyingrobots/gh-wait-schema": "0.1.0",
         "zod": "4",
-      },
-      "devDependencies": {
-        "@types/bun": "^1.3.0",
-        "prettier": "^3.6.2",
-        "typescript": "^5.9.3",
       },
     },
   },
@@ -29,6 +57,12 @@
     "@flyingrobots/bijou-node": ["@flyingrobots/bijou-node@7.2.0", "", { "dependencies": { "@flyingrobots/bijou-tui": "7.2.0", "chalk": "^5.6.2", "gifenc": "^1.0.3", "oled-font-5x7": "^1.0.3" }, "peerDependencies": { "@flyingrobots/bijou": "7.2.0" } }, "sha512-8PCWqr3WsBclZAnTqtnNd5xi85VFiCpbVjVrJ+jbb3UhC6QShz0meREUjSaSdfdguol9tribuy4a7hZaiqsvRw=="],
 
     "@flyingrobots/bijou-tui": ["@flyingrobots/bijou-tui@7.2.0", "", { "dependencies": { "@flyingrobots/bijou-i18n": "7.2.0" }, "peerDependencies": { "@flyingrobots/bijou": "7.2.0" } }, "sha512-cwr4Lh38toZCt+DDCAkaxcJn7DLST0fZDVfbTL8CRmtO9611SxvDqmw8Ij18reEmY63G72qVXlBsyfza7QhKdg=="],
+
+    "@flyingrobots/gh-wait": ["@flyingrobots/gh-wait@workspace:packages/gh-wait"],
+
+    "@flyingrobots/gh-wait-schema": ["@flyingrobots/gh-wait-schema@workspace:packages/gh-wait-schema"],
+
+    "@flyingrobots/gh-wait-view": ["@flyingrobots/gh-wait-view@workspace:packages/gh-wait-view"],
 
     "@flyingrobots/secret-shapes": ["@flyingrobots/secret-shapes@0.1.0", "", {}, "sha512-/FhOFkSZj+J/VnY6x0AFPZpztNgJqJJ2/PBJSxIajjrsSmqE7Z1zDEF8TE4YnwoApV2J98Yz4ntuPmE1+gNApA=="],
 

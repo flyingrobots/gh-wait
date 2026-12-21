@@ -1,6 +1,9 @@
-import type { PullRequestPort, Trigger } from "../src/pull_request_port.ts";
-import type { Snapshot, Target } from "../src/wait.ts";
-import type { Sink } from "../src/waiter.ts";
+import type {
+  PullRequestPort,
+  Trigger,
+} from "../packages/gh-wait/src/pull_request_port.ts";
+import type { Snapshot, Target } from "../packages/gh-wait/src/wait.ts";
+import type { Sink } from "../packages/gh-wait/src/waiter.ts";
 /**
  * An in-process PullRequestPort. Each read returns the next scripted
  * snapshot and repeats the last once the script runs out. `events` yields one

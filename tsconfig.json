@@ -1,14 +1,29 @@
 {
-  // parley-vous is pinned in package.json to one commit of its repository,
-  // whose root is a private workspace; the writer lives in the
+  // parley-vous is pinned in root devDependencies to one commit of its
+  // repository, whose root is a private workspace; the writer lives in the
   // packages/parley-vous folder. Bun and tsc both read this mapping.
   "compilerOptions": {
-    "target":"ES2023","module":"Preserve","moduleResolution":"Bundler",
-    "strict":true,"noEmit":true,"noUncheckedIndexedAccess":true,
-    "verbatimModuleSyntax":true,"exactOptionalPropertyTypes":true,
-    "allowImportingTsExtensions":true,"skipLibCheck":true,
-    "noImplicitOverride":true,"resolveJsonModule":true,"types":["bun"],
-    "paths":{"parley-vous/write":["./node_modules/parley-vous/packages/parley-vous/src/write/index.ts"]}
+    "target": "ES2023",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "noUncheckedIndexedAccess": true,
+    "verbatimModuleSyntax": true,
+    "exactOptionalPropertyTypes": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "noImplicitOverride": true,
+    "resolveJsonModule": true,
+    "types": ["bun"],
+    "paths": {
+      "@flyingrobots/gh-wait-schema": [
+        "./packages/gh-wait-schema/src/index.ts"
+      ],
+      "parley-vous/write": [
+        "./node_modules/parley-vous/packages/parley-vous/src/write/index.ts"
+      ]
+    }
   },
-  "include":["src","tests","scripts","experiments"]
+  "include": ["packages/*/src", "tests", "scripts", "experiments"]
 }

@@ -25,9 +25,9 @@ import { dirname, join, resolve } from "node:path";
 
 export const SDL = "spec/gh-wait.graphql";
 export const DOCKERFILE = "spec/generate/Dockerfile";
-export const SCHEMAS_DIR = "schemas/generated";
-export const MESSAGES_TS = "src/generated/messages.ts";
-export const MANIFEST = "schemas/generated/manifest.json";
+export const SCHEMAS_DIR = "packages/gh-wait-schema/schemas";
+export const MESSAGES_TS = "packages/gh-wait-schema/src/generated/messages.ts";
+export const MANIFEST = "packages/gh-wait-schema/schemas/manifest.json";
 
 export interface Problem {
   code: string;

@@ -1,0 +1,35 @@
+{
+  "name": "@flyingrobots/gh-wait",
+  "version": "0.1.0",
+  "description": "Wait for GitHub pull request checks and reviews without polling.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/flyingrobots/gh-wait.git",
+    "directory": "packages/gh-wait"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "gh-wait": "./dist/main.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "bun run ../../scripts/build.ts gh-wait"
+  },
+  "dependencies": {
+    "@flyingrobots/gh-wait-schema": "0.1.0",
+    "@flyingrobots/secret-shapes": "0.1.0",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "zod": "4"
+  }
+}

@@ -23,7 +23,7 @@ function launch(kind: "checks" | "review") {
   return Bun.spawn(
     [
       process.execPath,
-      resolve(import.meta.dir, "../src/main.ts"),
+      resolve(import.meta.dir, "../packages/gh-wait/src/main.ts"),
       kind,
       "https://github.com/example/recovery/pull/1",
       "--head",

@@ -434,8 +434,8 @@ trap 'exit 143' TERM
 
 mkdir -p "$STAGE/bin" "$STAGE/skills"
 (cd "$REPO_DIR" &&
-  bun build --compile src/main.ts --outfile "$STAGE/bin/gh-wait" </dev/null >/dev/null &&
-  bun build --compile src/view/main.ts --outfile "$STAGE/bin/gh-wait-view" </dev/null >/dev/null)
+  bun build --compile packages/gh-wait/src/main.ts --outfile "$STAGE/bin/gh-wait" </dev/null >/dev/null &&
+  bun build --compile packages/gh-wait-view/src/main.ts --outfile "$STAGE/bin/gh-wait-view" </dev/null >/dev/null)
 cp -R "$REPO_DIR/skills/gh-wait" "$STAGE/skills/gh-wait"
 
 # Smoke-test the staged binaries from a scratch directory, with receipts and

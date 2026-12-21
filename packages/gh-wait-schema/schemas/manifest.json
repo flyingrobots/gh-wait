@@ -12,10 +12,10 @@
     "wesleyParleyVous": "0.1.0-alpha.3"
   },
   "schemas": {
-    "schemas/generated/gh-wait.snapshot.schema.json": "289f4f60d7722b0b48afce9cd6606dab65f547e2d9cac7071f6cfe5d9d276653"
+    "packages/gh-wait-schema/schemas/gh-wait.snapshot.schema.json": "289f4f60d7722b0b48afce9cd6606dab65f547e2d9cac7071f6cfe5d9d276653"
   },
   "typescript": {
-    "path": "src/generated/messages.ts",
+    "path": "packages/gh-wait-schema/src/generated/messages.ts",
     "sha256": "734eaffa0b06b48e83696ece2f9e3ee5c03b5b82658811ef6da52f67afca32fe"
   }
 }

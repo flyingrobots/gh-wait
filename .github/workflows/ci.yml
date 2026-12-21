@@ -35,6 +35,10 @@ jobs:
         working-directory: gh-wait
         run: bun install --frozen-lockfile
 
+      - name: Verify lock-step versions
+        working-directory: gh-wait
+        run: bun run versions:check
+
       - name: Type check
         working-directory: gh-wait
         run: bun run check
@@ -42,6 +46,10 @@ jobs:
       - name: Check formatting
         working-directory: gh-wait
         run: bun run lint
+
+      - name: Build publishable packages
+        working-directory: gh-wait
+        run: bun run build
 
       # ubuntu-latest ships ShellCheck; print its version so a runner image
       # change that alters the verdict is visible in the log.

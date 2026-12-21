@@ -1,3 +1,5 @@
 node_modules/
 .parley-vous/
 .types/
+packages/*/dist/
+packages/*/LICENSE

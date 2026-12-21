@@ -226,6 +226,9 @@ describe("isolated npm consumer installation on Node 22+ (#21)", () => {
         encoding: "utf8",
       });
       expect(broken.status).not.toBe(0);
+      expect(broken.stderr).toMatch(
+        /gh-wait\.snapshot\.schema\.json|ERR_MODULE_NOT_FOUND/,
+      );
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

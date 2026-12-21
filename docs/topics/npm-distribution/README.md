@@ -27,7 +27,7 @@ The workspace root (`package.json`) remains `"private": true` and is never publi
 - **CLI prerequisite**: GitHub CLI (`gh`) installed and authenticated with `gh event listen` support for live `gh-wait` runs (`gh-wait-view` runs offline against local history/DAG files).
 - **Separate role of `install.sh`**: `install.sh` compiles standalone single-file executables via `bun build --compile` and installs the `gh-wait` agent skill. It is an independent checkout-based installer and is not packaged into or invoked by the npm tarballs.
 - **JSR disposition**: Excluded. `gh-wait` and `gh-wait-view` target Node 22+ CLI users via npm/npx and depend on npm-distributed packages (`@flyingrobots/bijou*`, `zod`); JSR adds no Node CLI consumer value while duplicating manifest and release-gate surfaces.
-- **Publication gate**: `.github/workflows/publish.yml` defaults `dry_run` to `true` on `workflow_dispatch`; live npm publication remains disabled until an explicit `vX.Y.Z` release tag is approved and pushed.
+- **Publication gate**: `.github/workflows/publish.yml` defaults `dry_run` to `true` on `workflow_dispatch`; live npm publication remains disabled until an explicit `vX.Y.Z` release tag is approved and pushed. See the [v0.1.0 release readiness report](release-readiness.md) (`#22`) for candidate digests, dry-run evidence, and partial-release recovery.
 
 ## Runtime dependency classification (`#17`)
 

@@ -15,7 +15,7 @@ Use [checks](#checks) for the check set and [review](#review) for a submission f
 [Install the tools](../../../README.md#install-the-tools) and authenticate GitHub CLI with read access. Verify that `gh event listen --help` works. Set `PR_URL` to the canonical pull request URL and `HEAD_SHA` to the full revision you intend to observe. Listing 1 uses your values.
 
 ```sh
-bun src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \
+bun packages/gh-wait/src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \
   --head "${HEAD_SHA:?set the full commit SHA}" --timeout 1800 --human
 ```
 
@@ -34,7 +34,7 @@ Right after a push, GitHub can report a fast app check before the CI workflows r
 Name the checks the revision must report with `--expect`, once per check, as Listing 2 shows. The wait stays open until every named check has reported and the whole set has finished. Then the usual rules decide. A named check that has not reported counts toward `pending`. Names match GitHub's check-run name or status context exactly, including case.
 
 ```sh
-bun src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \
+bun packages/gh-wait/src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \
   --head "${HEAD_SHA:?set the full commit SHA}" \
   --expect "Rust quality gates" --expect "Dependency policy" --human
 ```
@@ -48,7 +48,7 @@ Without `--expect`, the waiter decides on whatever set GitHub reports. A check n
 Set `REVIEWER` to a GitHub login. Listing 3 uses the same URL and commit as Listing 1.
 
 ```sh
-bun src/main.ts review "${PR_URL:?set the GitHub pull request URL}" \
+bun packages/gh-wait/src/main.ts review "${PR_URL:?set the GitHub pull request URL}" \
   --head "${HEAD_SHA:?set the full commit SHA}" \
   --by "${REVIEWER:?set the reviewer login}" --human
 ```

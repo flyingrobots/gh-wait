@@ -271,6 +271,22 @@ export async function waitCommit(
     );
   };
 
+  const reconcileOnTimeout = async (): Promise<Outcome> => {
+    const finalController = new AbortController();
+    activeController = finalController;
+    const finalTimer = setTimeout(() => finalController.abort(), 10_000);
+    try {
+      last = await port.read(target, finalController.signal);
+      if (interrupted) return "interrupted";
+      const finalDecided = decideCommit(last.checks);
+      return finalDecided !== "waiting" ? finalDecided : "timeout";
+    } catch {
+      return interrupted ? "interrupted" : "timeout";
+    } finally {
+      clearTimeout(finalTimer);
+    }
+  };
+
   try {
     for (;;) {
       try {
@@ -281,7 +297,7 @@ export async function waitCommit(
           break;
         }
         if (controller.signal.aborted) {
-          result = "timeout";
+          result = await reconcileOnTimeout();
           break;
         }
         result = "unavailable";
@@ -304,23 +320,7 @@ export async function waitCommit(
         break;
       }
       if (controller.signal.aborted) {
-        result = "timeout";
-        const finalController = new AbortController();
-        activeController = finalController;
-        const finalTimer = setTimeout(() => finalController.abort(), 10_000);
-        try {
-          last = await port.read(target, finalController.signal);
-          if (interrupted) {
-            result = "interrupted";
-          } else {
-            const finalDecided = decideCommit(last.checks);
-            if (finalDecided !== "waiting") result = finalDecided;
-          }
-        } catch {
-          if (interrupted) result = "interrupted";
-        } finally {
-          clearTimeout(finalTimer);
-        }
+        result = await reconcileOnTimeout();
         break;
       }
     }

@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { exits, type Outcome } from "./wait.ts";
 import { ref, type Sink } from "./waiter.ts";
 
@@ -88,45 +89,79 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** Production adapter calling `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`. */
+/** Production adapter calling `gh api repos/<owner>/<repo>/git/ref/tags/<tag>` (Node- and Bun-compatible). */
 export const ghTagCli: TagPort = {
-  async read(
-    target: TagTarget,
-    signal: AbortSignal,
-  ): Promise<TagSnapshot | null> {
-    const proc = Bun.spawn(
-      [
-        "gh",
-        "api",
-        "--hostname",
-        "github.com",
-        `repos/${target.owner}/${target.name}/git/ref/tags/${encodeURIComponent(target.tag)}`,
-      ],
-      { stdout: "pipe", stderr: "pipe", signal, killSignal: "SIGKILL" },
-    );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    if (exitCode !== 0) {
-      const combined = `${stderr}\n${stdout}`;
-      if (
-        /\bHTTP 404\b/.test(combined) ||
-        /"status"\s*:\s*"404"/.test(stdout)
-      ) {
-        return null;
+  read(target: TagTarget, signal: AbortSignal): Promise<TagSnapshot | null> {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) {
+        reject(Error("aborted"));
+        return;
       }
-      throw Error(stderr.trim() || `gh api exited with status ${exitCode}`);
-    }
-    const parsed = JSON.parse(stdout) as {
-      object?: { sha?: unknown };
-    };
-    const sha = parsed?.object?.sha;
-    if (typeof sha !== "string" || !sha) {
-      throw Error("gh api returned missing object.sha for tag ref");
-    }
-    return { sha };
+      const child = spawn(
+        "gh",
+        [
+          "api",
+          "--hostname",
+          "github.com",
+          `repos/${target.owner}/${target.name}/git/ref/tags/${encodeURIComponent(target.tag)}`,
+        ],
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+      const done = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        fn();
+      };
+      const onAbort = () => {
+        child.kill("SIGKILL");
+        done(() => reject(Error("aborted")));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      child.on("error", (err) => done(() => reject(err)));
+      child.on("close", (exitCode) => {
+        done(() => {
+          if (exitCode !== 0) {
+            const combined = `${stderr}\n${stdout}`;
+            if (
+              /\bHTTP 404\b/.test(combined) ||
+              /"status"\s*:\s*"404"/.test(stdout)
+            ) {
+              resolve(null);
+              return;
+            }
+            reject(
+              Error(stderr.trim() || `gh api exited with status ${exitCode}`),
+            );
+            return;
+          }
+          try {
+            const parsed = JSON.parse(stdout) as {
+              object?: { sha?: unknown };
+            };
+            const sha = parsed?.object?.sha;
+            if (typeof sha !== "string" || !sha) {
+              reject(Error("gh api returned missing object.sha for tag ref"));
+              return;
+            }
+            resolve({ sha });
+          } catch (err) {
+            reject(err);
+          }
+        });
+      });
+    });
   },
 };
 

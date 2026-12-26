@@ -7,7 +7,8 @@ import {
 } from "../packages/gh-wait/src/run_waiter.ts";
 import type { Sink } from "../packages/gh-wait/src/waiter.ts";
 
-const runUrl = "https://github.com/flyingrobots/wesley/actions/runs/51904103347";
+const runUrl =
+  "https://github.com/flyingrobots/wesley/actions/runs/51904103347";
 
 function recordingSink() {
   const results: Record<string, unknown>[] = [];
@@ -119,7 +120,11 @@ describe("waitRun", () => {
     const failOutcome = await waitRun(
       failRec.sink,
       parseRun([runUrl]),
-      { async read() { return { status: "completed", conclusion: "failure" }; } },
+      {
+        async read() {
+          return { status: "completed", conclusion: "failure" };
+        },
+      },
       async () => {},
     );
     expect(failOutcome).toBe("failed");
@@ -129,7 +134,11 @@ describe("waitRun", () => {
     const errOutcome = await waitRun(
       errRec.sink,
       parseRun([runUrl]),
-      { async read() { throw Error("network down"); } },
+      {
+        async read() {
+          throw Error("network down");
+        },
+      },
       async () => {},
     );
     expect(errOutcome).toBe("unavailable");

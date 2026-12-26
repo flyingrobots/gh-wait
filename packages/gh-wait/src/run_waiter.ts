@@ -116,7 +116,9 @@ export const ghRunCli: RunPort = {
       proc.exited,
     ]);
     if (exitCode !== 0) {
-      throw Error(stderr.trim() || `gh run view exited with status ${exitCode}`);
+      throw Error(
+        stderr.trim() || `gh run view exited with status ${exitCode}`,
+      );
     }
     const parsed = JSON.parse(stdout) as {
       status?: unknown;

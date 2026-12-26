@@ -62,7 +62,7 @@ A review in state `APPROVED`, `COMMENTED` or `CHANGES_REQUESTED` on that commit 
 Wait locally for a GitHub Actions workflow run to complete without burning agent turns on timers or manual polls:
 
 ```sh
-bun src/main.ts run "https://github.com/OWNER/REPO/actions/runs/RUN_ID" \
+bun packages/gh-wait/src/main.ts run "https://github.com/OWNER/REPO/actions/runs/RUN_ID" \
   --timeout 1800 --interval 30 --human
 ```
 

@@ -15,13 +15,17 @@ Use [checks](#checks) for the check set and [review](#review) for a submission f
 [Install the tools](../../../README.md#install-the-tools) and authenticate GitHub CLI with read access. Verify that `gh event listen --help` works. Set `PR_URL` to the canonical pull request URL and `HEAD_SHA` to the full revision you intend to observe. Listing 1 uses your values.
 
 ```sh
-bun src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \
+bun packages/gh-wait/src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \
   --head "${HEAD_SHA:?set the full commit SHA}" --timeout 1800 --human
 ```
 
 _Listing 1. The waiter follows the pinned revision for up to 1,800 seconds before its final read._
 
 An empty check set or any pending check keeps the wait open. Once all checks finish, the set passes if at least one succeeded and the rest succeeded, skipped or returned neutral. The [local example](../../../README.md#try-a-check-locally) shows the output. Later checks and branch protection still need separate verification.
+
+On the pinned commit, GitHub can report several runs of the same Actions job. When the workflow ID, event and job name match, the waiter uses the highest run number across all pages. A pending replacement keeps the wait open. A cancellation in the latest run fails the wait.
+
+If a job name appears more than once in any one run, the waiter keeps every entry for that group. Checks without workflow identity, checks from other apps and commit statuses also count separately. The observed and pending counts use this effective set.
 
 ### Expect named checks
 
@@ -30,7 +34,7 @@ Right after a push, GitHub can report a fast app check before the CI workflows r
 Name the checks the revision must report with `--expect`, once per check, as Listing 2 shows. The wait stays open until every named check has reported and the whole set has finished. Then the usual rules decide. A named check that has not reported counts toward `pending`. Names match GitHub's check-run name or status context exactly, including case.
 
 ```sh
-bun src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \
+bun packages/gh-wait/src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \
   --head "${HEAD_SHA:?set the full commit SHA}" \
   --expect "Rust quality gates" --expect "Dependency policy" --human
 ```
@@ -44,7 +48,7 @@ Without `--expect`, the waiter decides on whatever set GitHub reports. A check n
 Set `REVIEWER` to a GitHub login. Listing 3 uses the same URL and commit as Listing 1.
 
 ```sh
-bun src/main.ts review "${PR_URL:?set the GitHub pull request URL}" \
+bun packages/gh-wait/src/main.ts review "${PR_URL:?set the GitHub pull request URL}" \
   --head "${HEAD_SHA:?set the full commit SHA}" \
   --by "${REVIEWER:?set the reviewer login}" --human
 ```

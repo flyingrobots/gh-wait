@@ -4,8 +4,8 @@ import {
   parseRun,
   waitRun,
   type RunSnapshot,
-} from "../src/run_waiter.ts";
-import type { Sink } from "../src/waiter.ts";
+} from "../packages/gh-wait/src/run_waiter.ts";
+import type { Sink } from "../packages/gh-wait/src/waiter.ts";
 
 const runUrl = "https://github.com/flyingrobots/wesley/actions/runs/51904103347";
 

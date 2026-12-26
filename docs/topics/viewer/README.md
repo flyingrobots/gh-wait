@@ -41,7 +41,7 @@ The graph time is the file modification time. History rows show UTC time, the la
 
 ## Inputs
 
-Run `bun src/view/main.ts --help` for the synopsis. All three inputs in Table 1 are optional.
+Run `bun packages/gh-wait-view/src/main.ts --help` for the synopsis. All three inputs in Table 1 are optional.
 
 | Option | Input and default |
 | --- | --- |

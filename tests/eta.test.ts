@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020";
-import schema from "../schemas/generated/gh-wait.snapshot.schema.json";
+import { snapshotSchema as schema } from "@flyingrobots/gh-wait-schema";
 import {
   buildWaitingFor,
   computeEta,
@@ -8,8 +8,8 @@ import {
   formatLocalEta,
   median,
   percentile,
-} from "../src/eta.ts";
-import type { Snapshot, Target } from "../src/wait.ts";
+} from "../packages/gh-wait/src/eta.ts";
+import type { Snapshot, Target } from "../packages/gh-wait/src/wait.ts";
 
 describe("eta helpers", () => {
   test("median and percentile compute sorted statistics", () => {

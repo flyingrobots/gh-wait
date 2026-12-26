@@ -1,0 +1,32 @@
+{
+  "sdl": {
+    "path": "spec/gh-wait.graphql",
+    "sha256": "be31c2a68c2c7db7327ce82055edbf2518bd3295c9d1ddb0dcc86ab694c7459d"
+  },
+  "cliSdl": {
+    "path": "spec/gh-wait-cli.graphql",
+    "sha256": "745c22b15b50910f35d89c3005507e67e2e1d812a87e131b7c04820fdd103bc4"
+  },
+  "dockerfile": {
+    "path": "spec/generate/Dockerfile",
+    "sha256": "03a9038e0af4016a163f505ad38a704bff8da0c06a65abc7847ba2db2a6d217c"
+  },
+  "generators": {
+    "wesley": "0.3.0-alpha.4",
+    "wesleyParleyVous": "0.1.0-alpha.3",
+    "wesleyCliRev": "d64d694da7705982029a820ee00281ed28ab339c"
+  },
+  "schemas": {
+    "packages/gh-wait-schema/schemas/gh-wait.snapshot.schema.json": "289f4f60d7722b0b48afce9cd6606dab65f547e2d9cac7071f6cfe5d9d276653"
+  },
+  "typescript": {
+    "path": "packages/gh-wait-schema/src/generated/messages.ts",
+    "sha256": "734eaffa0b06b48e83696ece2f9e3ee5c03b5b82658811ef6da52f67afca32fe"
+  },
+  "cli": {
+    "packages/gh-wait-schema/src/generated/cli/cli.parser.ts": "7e614cb9cdc7a42449d2042abbe2a077dae4f887380ee3b0d91c28f2d3ac9fed",
+    "packages/gh-wait-schema/src/generated/cli/cli.provenance.json": "3637fe7abcd154a47e119c440ed72be32471b6b5039ab8d850065ae884573a56",
+    "packages/gh-wait-schema/src/generated/cli/cli.schemas.ts": "d6f34c9c490deb4c22d59e73e57401c3096eb552bfa3b0518d47dc2915908393",
+    "packages/gh-wait-schema/src/generated/cli/cli.types.ts": "0ec5cc6bd18d8f00a0961abb42bf2e7ca7385ee85c26fe6d9598053e0f6d15fc"
+  }
+}

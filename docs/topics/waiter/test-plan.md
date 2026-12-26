@@ -31,6 +31,9 @@ Use Table 1 when changing the [waiter contract](README.md). Covered means the na
 | W-17 | Through the fake port, the head moves | `superseded`, exit 5 | [stops as superseded when the adapter reports another head](../../../tests/waiter.test.ts) | Covered |
 | W-18 | Through the fake port, the subscription drops while pending | One final read, `disconnected` with an error record, exit 9 | [reads once more after a dropped subscription and reports it if still pending](../../../tests/waiter.test.ts) | Covered |
 | W-19 | Through the fake port, the subscription drops and the final read succeeds | `passed`, exit 0 | [lets the final read after a dropped subscription decide](../../../tests/waiter.test.ts) | Covered |
+| W-20 | An Actions job is canceled, then replaced twice across pages | In either order, with or without `--expect`, one pending job then one success, exit 0 | [counts only the current Actions job across pages in either order](../../../tests/waiter.test.ts) | Covered |
+| W-21 | The latest run is canceled or fails | One observed job, `failed`, exit 1 | [keeps a current cancellation or failure](../../../tests/waiter.test.ts) | Covered |
+| W-22 | A different workflow, event, provider or ambiguous job shares a name | The failure still counts | [keeps independent and ambiguous same-name failures](../../../tests/waiter.test.ts) | Covered |
 
 _Table 1. The timer decision in W-07 starts reconciliation. W-08 shows why a final read can change the terminal outcome._
 

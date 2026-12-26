@@ -1,7 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import { decide, missing, parse, type Snapshot } from "../src/wait.ts";
-import { decode } from "../src/github.ts";
-import { listen } from "../src/listen.ts";
+import {
+  decide,
+  missing,
+  parse,
+  type Snapshot,
+} from "../packages/gh-wait/src/wait.ts";
+import { decode } from "../packages/gh-wait/src/github.ts";
+import { listen } from "../packages/gh-wait/src/listen.ts";
 const head = "a".repeat(40);
 const url = "https://github.com/flyingrobots/bijou/pull/1238";
 const args = [url, "--head", head, "--timeout", "60"];
@@ -145,7 +150,7 @@ it("combines pages and rejects count drift instead of claiming a partial pass", 
   expect(() => decode(checks, [first, page(3, "SUCCESS")])).toThrow();
 });
 
-import { clockAction } from "../src/clock.ts";
+import { clockAction } from "../packages/gh-wait/src/clock.ts";
 it("reattaches after a gap unless the wall deadline already passed", () => {
   expect(clockAction(0, 1000, 600000)).toBe("wait");
   expect(clockAction(0, 5000, 600000)).toBe("reattach");
@@ -288,7 +293,7 @@ describe("superseded workflow runs on the same commit (#6)", () => {
       workflowRun: {
         runNumber,
         event: opts?.event ?? "pull_request",
-        workflow: { name: opts?.workflow ?? "CI" },
+        workflow: { id: opts?.workflow ?? "CI", name: opts?.workflow ?? "CI" },
       },
     },
   });

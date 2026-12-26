@@ -31,9 +31,18 @@ jobs:
         with:
           bun-version: 1.4.3
 
+      - name: Install Node 22 for isolated npm consumer tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
       - name: Install gh-wait dependencies
         working-directory: gh-wait
         run: bun install --frozen-lockfile
+
+      - name: Verify lock-step versions
+        working-directory: gh-wait
+        run: bun run versions:check
 
       - name: Type check
         working-directory: gh-wait
@@ -42,6 +51,10 @@ jobs:
       - name: Check formatting
         working-directory: gh-wait
         run: bun run lint
+
+      - name: Build publishable packages
+        working-directory: gh-wait
+        run: bun run build
 
       # ubuntu-latest ships ShellCheck; print its version so a runner image
       # change that alters the verdict is visible in the log.
@@ -52,3 +65,23 @@ jobs:
       - name: Run tests
         working-directory: gh-wait
         run: bun test
+
+  generate:
+    name: Verify generated schemas
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out gh-wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gh-wait
+          persist-credentials: false
+
+      - name: Install pinned Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
+
+      - name: Verify committed schemas match hermetic Wesley generation
+        working-directory: gh-wait
+        run: bun run generate:check

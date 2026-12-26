@@ -3,11 +3,11 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { SCHEMAS, checkRecord } from "parley-vous/write";
-import schema from "../schemas/generated/gh-wait.snapshot.schema.json";
+import { snapshotSchema as schema } from "@flyingrobots/gh-wait-schema";
 import { z } from "zod";
 const sha = "a".repeat(40);
 const url = "https://github.com/flyingrobots/bijou/pull/1238";
-const exe = resolve("src/main.ts");
+const exe = resolve("packages/gh-wait/src/main.ts");
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "gh-wait-"));
   const history = join(dir, "history");

@@ -1,0 +1,32 @@
+{
+  "manifestVersion": "wesley.cli.typescript.provenance/v1",
+  "format": "wesley.cli.canon/v1",
+  "profile": "cli/v1",
+  "canonFingerprint": "1fed8b8897ab54986a09fc8ad71b17c2bae06348a0ac01b094a2324985e65b39",
+  "sourceDigest": "745c22b15b50910f35d89c3005507e67e2e1d812a87e131b7c04820fdd103bc4",
+  "emitter": {
+    "name": "wesley-cli-typescript",
+    "version": "0.1.0-alpha.1"
+  },
+  "modes": {
+    "zod": false,
+    "parleyVous": false
+  },
+  "outputs": [
+    {
+      "path": "cli.parser.ts",
+      "sha256": "7e614cb9cdc7a42449d2042abbe2a077dae4f887380ee3b0d91c28f2d3ac9fed",
+      "bytes": 22624
+    },
+    {
+      "path": "cli.schemas.ts",
+      "sha256": "d6f34c9c490deb4c22d59e73e57401c3096eb552bfa3b0518d47dc2915908393",
+      "bytes": 6564
+    },
+    {
+      "path": "cli.types.ts",
+      "sha256": "0ec5cc6bd18d8f00a0961abb42bf2e7ca7385ee85c26fe6d9598053e0f6d15fc",
+      "bytes": 3058
+    }
+  ]
+}

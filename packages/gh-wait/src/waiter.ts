@@ -1,6 +1,8 @@
 import type { Run } from "parley-vous/write";
+import { SNAPSHOT_SCHEMA_REF } from "@flyingrobots/gh-wait-schema";
 import {
   decide,
+  effectiveChecks,
   exits,
   missing,
   type Target,
@@ -13,7 +15,7 @@ import { buildWaitingFor, computeEta, type DurationHistory } from "./eta.ts";
 import type { PullRequestPort } from "./pull_request_port.ts";
 /** The writer calls the waiter makes; a test can supply a recording fake. */
 export type Sink = Pick<Run, "result" | "error" | "end">;
-export const ref = { id: "gh-wait.snapshot", version: "1.1.0" };
+export const ref = SNAPSHOT_SCHEMA_REF;
 /**
  * Waits on one pinned revision through `port`, publishing each snapshot and
  * one terminal result to `run`.
@@ -25,15 +27,16 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
   let history: DurationHistory | undefined;
   const publish = (outcome: Outcome | "waiting", trigger: Trigger | "stop") => {
     const nowMs = Date.now();
-    const count = (target.by ? last?.reviews : last?.checks)?.length ?? 0;
+    const current = last && { ...last, checks: effectiveChecks(last.checks) };
+    const count = (target.by ? current?.reviews : current?.checks)?.length ?? 0;
     // An expected check that has not reported yet is pending too.
-    const pending = last
-      ? last.checks.filter((c) => c.state === "PENDING").length +
-        missing(target, last)
+    const pending = current
+      ? current.checks.filter((c) => c.state === "PENDING").length +
+        missing(target, current)
       : 0;
     const waitingFor =
       outcome === "waiting"
-        ? buildWaitingFor(target, last, history, nowMs)
+        ? buildWaitingFor(target, current, history, nowMs)
         : [];
     const eta = waitingFor.length
       ? computeEta(waitingFor, nowMs, waitStartedAtMs)
@@ -113,6 +116,7 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
             last = s;
             if (decide(target, s) === "waiting") publish("waiting", why);
           },
+          { signal },
         );
       } catch {
         result = "unavailable";

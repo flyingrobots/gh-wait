@@ -1,0 +1,75 @@
+name: Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and verify tarballs without publishing to npm"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build in Wesley Docker image and publish to npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out gh-wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node 22 for npm publish
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Verify tag matches lock-step version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "${GITHUB_REF_NAME}" = "v${version}"
+
+      - name: Build and verify npm tarballs inside Wesley Docker image
+        run: |
+          wesley=$(node -p "require('./package.json').config.wesley")
+          wesley_pv=$(node -p "require('./package.json').config.wesleyParleyVous")
+          wesley_cli=$(node -p "require('./package.json').config.wesleyCliRev")
+          docker build -f Dockerfile.npm \
+            --build-arg "WESLEY=${wesley}" \
+            --build-arg "WESLEY_PARLEY_VOUS=${wesley_pv}" \
+            --build-arg "WESLEY_CLI_REV=${wesley_cli}" \
+            --target tarballs \
+            --output type=local,dest=dist-tarballs \
+            .
+          ls -la dist-tarballs
+
+      - name: Publish tarballs in lock-step dependency order
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          DRY_RUN="${{ inputs.dry_run == true && 'true' || 'false' }}"
+          for pkg in \
+            "flyingrobots-gh-wait-schema-${version}.tgz" \
+            "flyingrobots-gh-wait-${version}.tgz" \
+            "flyingrobots-gh-wait-view-${version}.tgz"; do
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "dry-run: verified dist-tarballs/${pkg}"
+              tar -tzf "dist-tarballs/${pkg}"
+            else
+              npm publish "dist-tarballs/${pkg}" --provenance --access public
+            fi
+          done

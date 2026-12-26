@@ -1,18 +1,48 @@
----
-title: Wait for a GitHub pull request with gh-wait
-summary: Try a check run locally and follow its history in a terminal.
-type: how-to
-created: 2026-12-14T02:40:00Z
-visibility: public
----
+# gh-wait
 
-# Wait for a GitHub pull request with gh-wait
+Event-driven waiter for GitHub pull request checks and reviews, pinned to a single commit SHA. Zero polling while idle, machine-readable NDJSON by default (`--human` for terminal summaries), and durable [Parley-vous](https://github.com/flyingrobots/parley-vous) receipts.
 
-Use `gh-wait` to wait for checks or a submitted review on one commit. If someone pushes another commit, the wait ends with `superseded`. You can try the waiter and its history viewer without a GitHub account.
+## Why
 
-## Install the tools
+- **Commit-pinned**: Pass `--head <40-char SHA>`. If another commit lands mid-wait, `gh-wait` exits immediately with `superseded` (exit `5`) instead of reporting green on the wrong revision.
+- **No premature-green race**: Pass `--expect "<check name>"` for slow Actions workflows so fast skipped bot checks cannot end the wait before CI registers.
+- **Event-driven + settle-safe**: Subscribes via `gh event listen --follow` (zero polling while idle) with bounded post-event settle re-reads (`2s`, `5s`, `10s`) to absorb GitHub GraphQL rollup lag.
+- **Machine-first**: Emits schema-validated NDJSON (`gh-wait.snapshot@1.1.0`) by default; add `--human` for one-line status updates with ETA.
 
-Start in an empty directory with Git and Bun on your path. The lockfile pins the [Parley-vous](https://github.com/flyingrobots/parley-vous) writer to one commit of its repository, and `bun install` fetches it, so you clone only gh-wait.
+## Prerequisites
+
+- **Runtime**: Node `>=22` (for npm packages) or Bun `1.4.3` (for source checkout / `install.sh`)
+- **GitHub CLI**: `gh` authenticated with read access and `gh event listen` support (not required for offline fixture runs or `gh-wait-view`)
+
+## Quick Start
+
+### Option 1: Standalone binaries (`install.sh`, macOS / Linux)
+
+See [install, upgrade and uninstall](docs/topics/install/README.md) to compile standalone `gh-wait` and `gh-wait-view` binaries and install the agent skill.
+
+### Option 2: npm packages (Node `>=22`, no Bun required)
+
+```sh
+npm install -g @flyingrobots/gh-wait @flyingrobots/gh-wait-view
+```
+
+Wait for CI checks on a pinned commit:
+
+```sh
+gh-wait checks https://github.com/OWNER/REPO/pull/123 \
+  --head <40-hex-sha> \
+  --expect "CI gate"
+```
+
+Wait for a specific reviewer on a pinned commit:
+
+```sh
+gh-wait review https://github.com/OWNER/REPO/pull/123 \
+  --head <40-hex-sha> \
+  --by "coderabbitai[bot]"
+```
+
+### Option 3: Local checkout with Bun (offline fixture smoke test)
 
 ```sh
 git clone --depth=1 https://github.com/flyingrobots/gh-wait.git
@@ -20,13 +50,7 @@ cd gh-wait
 bun install --frozen-lockfile
 ```
 
-_Listing 1. One clone and one install supply the waiter and its writer without a global installation._
-
-Run the remaining examples from `gh-wait` in the same terminal. To put standalone commands on your PATH instead, see [install, upgrade and uninstall](docs/topics/install/README.md).
-
-## Try a check locally
-
-Listing 2 runs the bundled GitHub CLI fixture in a temporary directory. It simulates one pending check that succeeds. The subshell keeps the fixture off your usual command path.
+Run the bundled fake-`gh` fixture in a temporary directory (no GitHub account required):
 
 ```sh
 root=$PWD
@@ -35,33 +59,30 @@ demo=$(mktemp -d)
   cd "${demo:?}" || exit 1
   test -x "$root/tests/fixtures/gh" || { echo "Run from the gh-wait root" >&2; exit 1; }
   PATH="$root/tests/fixtures:$PATH" SCENARIO=change PARLEY_VOUS_HISTORY="$demo/history" \
-    bun "$root/src/main.ts" checks https://github.com/example/widgets/pull/7 \
+    bun "$root/packages/gh-wait/src/main.ts" checks https://github.com/example/widgets/pull/7 \
     --head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --timeout 5 --human
 )
 ```
 
-_Listing 2. The fixture records a complete wait under the temporary directory so you can inspect it afterward._
-
-Compare the last line with Listing 3. The first eight characters of the commit stay the same while the pending count drops to zero.
-
-```text
-https://github.com/example/widgets/pull/7  aaaaaaaa  waiting  (observed 1, pending 1)
-https://github.com/example/widgets/pull/7  aaaaaaaa  passed  (observed 1, pending 0)
-```
-
-_Listing 3. Captured output shows the single check passing on the requested revision._
-
-For a live repository, follow the [checks and review instructions](docs/topics/waiter/README.md). A successful review wait can still mean the reviewer requested changes.
-
-## Inspect the result
-
-Open the terminal viewer with Listing 4. It reads the saved history and a fictional two-task graph from the checkout.
+Inspect the recorded history alongside a task DAG in the offline TUI viewer:
 
 ```sh
-bun src/view/main.ts --history "${demo:?run Listing 2 first}/history" \
+bun packages/gh-wait-view/src/main.ts --history "${demo:?run the fixture first}/history" \
   --dag docs/examples/tasks.json --focus 'example/widgets#1'
 ```
 
-_Listing 4. The viewer places the two local tasks above the check history._
+## Packages
 
-Look for **Write guide** above **PARLEY-VOUS** and `exit 0` below it. Press `↓` and then `Enter` to focus **Publish guide**. Press `q` to quit. The [documentation index](docs/README.md) covers other controls, wait outcomes and verification.
+| Package | Role |
+| --- | --- |
+| [`@flyingrobots/gh-wait`](packages/gh-wait/README.md) | `gh-wait` CLI (`checks` and `review` waiters) |
+| [`@flyingrobots/gh-wait-view`](packages/gh-wait-view/README.md) | `gh-wait-view` offline TUI history + DAG viewer |
+| [`@flyingrobots/gh-wait-schema`](packages/gh-wait-schema/README.md) | Shared Wesley-generated types, CLI parser, and JSON Schema |
+
+## Documentation
+
+- [Waiter reference & exit codes](docs/topics/waiter/README.md)
+- [Viewer reference](docs/topics/viewer/README.md)
+- [Install, upgrade, and uninstall](docs/topics/install/README.md)
+- [npm distribution contract & verification](docs/topics/npm-distribution/README.md)
+- [Full documentation index](docs/README.md)

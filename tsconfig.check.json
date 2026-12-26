@@ -1,4 +1,4 @@
 {
  "extends":"./tsconfig.json",
- "compilerOptions":{"paths":{"parley-vous/write":["./.types/write/index.d.ts"]}}
+ "compilerOptions":{"paths":{"@flyingrobots/gh-wait-schema":["./packages/gh-wait-schema/src/index.ts"],"parley-vous/write":["./.types/write/index.d.ts"]}}
 }

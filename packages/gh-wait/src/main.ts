@@ -11,6 +11,12 @@ import { parse, type Target } from "./wait.ts";
 import { ref, wait } from "./waiter.ts";
 import { ghCli } from "./gh_cli.ts";
 import { ghRunCli, parseRun, waitRun, type RunTarget } from "./run_waiter.ts";
+import {
+  ghCommitCli,
+  parseCommit,
+  waitCommit,
+  type CommitTarget,
+} from "./commit_waiter.ts";
 import { ghTagCli, parseTag, waitTag, type TagTarget } from "./tag_waiter.ts";
 const command = (intent: string) => ({
   intent,
@@ -38,6 +44,18 @@ const tool = defineTool({
         "Wait for a GitHub Actions workflow run to complete. run URL [--timeout SECONDS] [--interval SECONDS]",
       effects: {
         reads: ["GitHub Actions workflow run"],
+        writes: [],
+        network: true,
+        idempotent: true,
+      },
+      secrets: ["GH_TOKEN", "GITHUB_TOKEN"],
+      emits: [{ ...ref, schema }],
+    },
+    commit: {
+      intent:
+        "Wait for all check-runs on a commit to complete. commit REPO --sha SHA [--timeout SECONDS] [--interval SECONDS]",
+      effects: {
+        reads: ["GitHub commit check-runs"],
         writes: [],
         network: true,
         idempotent: true,
@@ -81,6 +99,7 @@ const tool = defineTool({
 });
 let target: Target | undefined;
 let runTarget: RunTarget | undefined;
+let commitTarget: CommitTarget | undefined;
 let tagTarget: TagTarget | undefined;
 process.exitCode = await main(
   tool,
@@ -88,6 +107,10 @@ process.exitCode = await main(
   async (run) => {
     if (runTarget) {
       await waitRun(run, runTarget, ghRunCli);
+      return;
+    }
+    if (commitTarget) {
+      await waitCommit(run, commitTarget, ghCommitCli);
       return;
     }
     if (tagTarget) {
@@ -102,6 +125,10 @@ process.exitCode = await main(
       if (command === "run") {
         runTarget = parseRun(args);
         return { command, ...runTarget };
+      }
+      if (command === "commit") {
+        commitTarget = parseCommit(args);
+        return { command, ...commitTarget };
       }
       if (command === "tag") {
         tagTarget = parseTag(args);

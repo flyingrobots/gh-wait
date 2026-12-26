@@ -11,6 +11,12 @@ import { parse, type Target } from "./wait.ts";
 import { ref, wait } from "./waiter.ts";
 import { ghCli } from "./gh_cli.ts";
 import { ghRunCli, parseRun, waitRun, type RunTarget } from "./run_waiter.ts";
+import {
+  ghCommitCli,
+  parseCommit,
+  waitCommit,
+  type CommitTarget,
+} from "./commit_waiter.ts";
 const command = (intent: string) => ({
   intent,
   effects: {
@@ -44,6 +50,18 @@ const tool = defineTool({
       secrets: ["GH_TOKEN", "GITHUB_TOKEN"],
       emits: [{ ...ref, schema }],
     },
+    commit: {
+      intent:
+        "Wait for all check-runs on a commit to complete. commit REPO --sha SHA [--timeout SECONDS] [--interval SECONDS]",
+      effects: {
+        reads: ["GitHub commit check-runs"],
+        writes: [],
+        network: true,
+        idempotent: true,
+      },
+      secrets: ["GH_TOKEN", "GITHUB_TOKEN"],
+      emits: [{ ...ref, schema }],
+    },
   },
   retention: { count: 100 },
   human: (line) => {
@@ -68,12 +86,17 @@ const tool = defineTool({
 });
 let target: Target | undefined;
 let runTarget: RunTarget | undefined;
+let commitTarget: CommitTarget | undefined;
 process.exitCode = await main(
   tool,
   ["gh-wait", ...process.argv.slice(2)],
   async (run) => {
     if (runTarget) {
       await waitRun(run, runTarget, ghRunCli);
+      return;
+    }
+    if (commitTarget) {
+      await waitCommit(run, commitTarget, ghCommitCli);
       return;
     }
     if (!target) throw Error("Missing wait target");
@@ -84,6 +107,10 @@ process.exitCode = await main(
       if (command === "run") {
         runTarget = parseRun(args);
         return { command, ...runTarget };
+      }
+      if (command === "commit") {
+        commitTarget = parseCommit(args);
+        return { command, ...commitTarget };
       }
       target = parse(command, args);
       return { command, ...target };

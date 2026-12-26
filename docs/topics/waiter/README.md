@@ -68,6 +68,17 @@ bun src/main.ts run "https://github.com/OWNER/REPO/actions/runs/RUN_ID" \
 
 Exits `0` on `success`, `1` on `failure` / `cancelled` / `skipped` / `neutral`, `2` on GitHub read failure, `8` on timeout, and `130` on interrupt.
 
+## Commit
+
+Wait locally for all check-runs on a commit SHA to complete:
+
+```sh
+bun src/main.ts commit OWNER/REPO --sha "${COMMIT_SHA:?set the full commit SHA}" \
+  --timeout 1800 --interval 30 --human
+```
+
+Accepts `OWNER/REPO` or `https://github.com/OWNER/REPO` with a required 40-hex `--sha`. Exits `0` when all checks complete with at least one `success` and the rest `success` / `skipped` / `neutral`, `1` on any other conclusion or `no_success`, `2` on GitHub read failure, `8` on timeout, and `130` on interrupt.
+
 ## Arguments
 
 Place the URL immediately after the command. Use `https://github.com/OWNER/REPO/pull/NUMBER` with a positive decimal number through 2147483647 and no trailing slash. Table 1 lists the options.

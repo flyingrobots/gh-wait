@@ -73,7 +73,7 @@ Exits `0` on `success`, `1` on `failure` / `cancelled` / `skipped` / `neutral`, 
 Wait locally for all check-runs on a commit SHA to complete:
 
 ```sh
-bun src/main.ts commit OWNER/REPO --sha "${COMMIT_SHA:?set the full commit SHA}" \
+bun packages/gh-wait/src/main.ts commit OWNER/REPO --sha "${COMMIT_SHA:?set the full commit SHA}" \
   --timeout 1800 --interval 30 --human
 ```
 

@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { exits, type Outcome } from "./wait.ts";
 import { ref, type Sink } from "./waiter.ts";
 
@@ -94,52 +95,90 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** Production adapter calling `gh run view`. */
+/** Production adapter calling `gh run view` (Node- and Bun-compatible). */
 export const ghRunCli: RunPort = {
-  async read(target: RunTarget, signal: AbortSignal): Promise<RunSnapshot> {
-    const proc = Bun.spawn(
-      [
+  read(target: RunTarget, signal: AbortSignal): Promise<RunSnapshot> {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) {
+        reject(Error("aborted"));
+        return;
+      }
+      const child = spawn(
         "gh",
-        "run",
-        "view",
-        target.runId,
-        "--repo",
-        `github.com/${target.repo}`,
-        "--json",
-        "status,conclusion,headSha,workflowName",
-      ],
-      { stdout: "pipe", stderr: "pipe", signal, killSignal: "SIGKILL" },
-    );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    if (exitCode !== 0) {
-      throw Error(
-        stderr.trim() || `gh run view exited with status ${exitCode}`,
+        [
+          "run",
+          "view",
+          target.runId,
+          "--repo",
+          `github.com/${target.repo}`,
+          "--json",
+          "status,conclusion,headSha,workflowName",
+        ],
+        { stdio: ["ignore", "pipe", "pipe"] },
       );
-    }
-    const parsed = JSON.parse(stdout) as {
-      status?: unknown;
-      conclusion?: unknown;
-      headSha?: unknown;
-      workflowName?: unknown;
-    };
-    if (typeof parsed.status !== "string" || !parsed.status) {
-      throw Error("gh run view returned missing status");
-    }
-    return {
-      status: parsed.status,
-      conclusion:
-        typeof parsed.conclusion === "string" ? parsed.conclusion : null,
-      ...(typeof parsed.headSha === "string"
-        ? { headSha: parsed.headSha }
-        : {}),
-      ...(typeof parsed.workflowName === "string"
-        ? { workflowName: parsed.workflowName }
-        : {}),
-    };
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+      const done = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        fn();
+      };
+      const onAbort = () => {
+        child.kill("SIGKILL");
+        done(() => reject(Error("aborted")));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      child.on("error", (err) => done(() => reject(err)));
+      child.on("close", (exitCode) => {
+        done(() => {
+          if (exitCode !== 0) {
+            reject(
+              Error(
+                stderr.trim() || `gh run view exited with status ${exitCode}`,
+              ),
+            );
+            return;
+          }
+          try {
+            const parsed = JSON.parse(stdout) as {
+              status?: unknown;
+              conclusion?: unknown;
+              headSha?: unknown;
+              workflowName?: unknown;
+            };
+            if (typeof parsed.status !== "string" || !parsed.status) {
+              reject(Error("gh run view returned missing status"));
+              return;
+            }
+            resolve({
+              status: parsed.status,
+              conclusion:
+                typeof parsed.conclusion === "string"
+                  ? parsed.conclusion
+                  : null,
+              ...(typeof parsed.headSha === "string"
+                ? { headSha: parsed.headSha }
+                : {}),
+              ...(typeof parsed.workflowName === "string"
+                ? { workflowName: parsed.workflowName }
+                : {}),
+            });
+          } catch (err) {
+            reject(err);
+          }
+        });
+      });
+    });
   },
 };
 

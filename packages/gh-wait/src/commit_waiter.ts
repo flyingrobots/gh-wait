@@ -139,6 +139,8 @@ export const ghCommitCli: CommitPort = {
           "api",
           "--hostname",
           "github.com",
+          "--paginate",
+          "--slurp",
           `repos/${target.owner}/${target.name}/commits/${target.sha}/check-runs`,
         ],
         { stdio: ["ignore", "pipe", "pipe"] },
@@ -175,12 +177,18 @@ export const ghCommitCli: CommitPort = {
             return;
           }
           try {
-            const parsed = JSON.parse(stdout) as { check_runs?: unknown };
-            if (!Array.isArray(parsed.check_runs)) {
-              reject(Error("gh api returned missing check_runs array"));
-              return;
+            const raw = JSON.parse(stdout) as unknown;
+            const pages = Array.isArray(raw) ? raw : [raw];
+            const checkRuns: unknown[] = [];
+            for (const page of pages) {
+              const p = page as { check_runs?: unknown };
+              if (!Array.isArray(p.check_runs)) {
+                reject(Error("gh api returned missing check_runs array"));
+                return;
+              }
+              checkRuns.push(...p.check_runs);
             }
-            const checks: CommitCheck[] = parsed.check_runs.map((entry) => {
+            const checks: CommitCheck[] = checkRuns.map((entry) => {
               const item = entry as {
                 name?: unknown;
                 status?: unknown;
@@ -296,6 +304,17 @@ export async function waitCommit(
       }
       if (controller.signal.aborted) {
         result = "timeout";
+        const finalController = new AbortController();
+        const finalTimer = setTimeout(() => finalController.abort(), 10_000);
+        try {
+          last = await port.read(target, finalController.signal);
+          const finalDecided = decideCommit(last.checks);
+          if (finalDecided !== "waiting") result = finalDecided;
+        } catch {
+          // Keep timeout outcome when final reconciliation read fails.
+        } finally {
+          clearTimeout(finalTimer);
+        }
         break;
       }
     }

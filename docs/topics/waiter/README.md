@@ -79,6 +79,16 @@ bun packages/gh-wait/src/main.ts commit OWNER/REPO --sha "${COMMIT_SHA:?set the 
 
 Accepts `OWNER/REPO` or `https://github.com/OWNER/REPO` with a required 40-hex `--sha`. Exits `0` when all checks complete with at least one `success` and the rest `success` / `skipped` / `neutral`, `1` on any other conclusion or `no_success`, `2` on GitHub read failure, `8` on timeout, and `130` on interrupt.
 
+## Tag
+
+Wait locally for a GitHub tag reference to appear:
+
+```sh
+bun packages/gh-wait/src/main.ts tag OWNER/REPO TAG \
+  --timeout 1800 --interval 30 --human
+```
+
+Exits `0` when the tag appears, `2` on non-404 GitHub read failure, `8` on timeout, and `130` on interrupt.
 ## Arguments
 
 Place the URL immediately after the command. Use `https://github.com/OWNER/REPO/pull/NUMBER` with a positive decimal number through 2147483647 and no trailing slash. Table 1 lists the options.

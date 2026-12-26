@@ -17,6 +17,7 @@ import {
   waitCommit,
   type CommitTarget,
 } from "./commit_waiter.ts";
+import { ghTagCli, parseTag, waitTag, type TagTarget } from "./tag_waiter.ts";
 const command = (intent: string) => ({
   intent,
   effects: {
@@ -62,6 +63,18 @@ const tool = defineTool({
       secrets: ["GH_TOKEN", "GITHUB_TOKEN"],
       emits: [{ ...ref, schema }],
     },
+    tag: {
+      intent:
+        "Wait for a GitHub tag reference to appear. tag OWNER/REPO TAG [--timeout SECONDS] [--interval SECONDS]",
+      effects: {
+        reads: ["GitHub tag reference"],
+        writes: [],
+        network: true,
+        idempotent: true,
+      },
+      secrets: ["GH_TOKEN", "GITHUB_TOKEN"],
+      emits: [{ ...ref, schema }],
+    },
   },
   retention: { count: 100 },
   human: (line) => {
@@ -87,6 +100,7 @@ const tool = defineTool({
 let target: Target | undefined;
 let runTarget: RunTarget | undefined;
 let commitTarget: CommitTarget | undefined;
+let tagTarget: TagTarget | undefined;
 process.exitCode = await main(
   tool,
   ["gh-wait", ...process.argv.slice(2)],
@@ -97,6 +111,10 @@ process.exitCode = await main(
     }
     if (commitTarget) {
       await waitCommit(run, commitTarget, ghCommitCli);
+      return;
+    }
+    if (tagTarget) {
+      await waitTag(run, tagTarget, ghTagCli);
       return;
     }
     if (!target) throw Error("Missing wait target");
@@ -111,6 +129,10 @@ process.exitCode = await main(
       if (command === "commit") {
         commitTarget = parseCommit(args);
         return { command, ...commitTarget };
+      }
+      if (command === "tag") {
+        tagTarget = parseTag(args);
+        return { command, ...tagTarget };
       }
       target = parse(command, args);
       return { command, ...target };

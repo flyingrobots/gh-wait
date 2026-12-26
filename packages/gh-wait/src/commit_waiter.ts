@@ -225,10 +225,11 @@ export async function waitCommit(
   sleep: (ms: number, signal: AbortSignal) => Promise<void> = abortableSleep,
 ): Promise<Outcome> {
   const controller = new AbortController();
+  let activeController = controller;
   let interrupted = false;
   const interrupt = () => {
     interrupted = true;
-    controller.abort("interrupted");
+    activeController.abort("interrupted");
   };
   const deadline = setTimeout(
     () => controller.abort("timeout"),
@@ -305,13 +306,18 @@ export async function waitCommit(
       if (controller.signal.aborted) {
         result = "timeout";
         const finalController = new AbortController();
+        activeController = finalController;
         const finalTimer = setTimeout(() => finalController.abort(), 10_000);
         try {
           last = await port.read(target, finalController.signal);
-          const finalDecided = decideCommit(last.checks);
-          if (finalDecided !== "waiting") result = finalDecided;
+          if (interrupted) {
+            result = "interrupted";
+          } else {
+            const finalDecided = decideCommit(last.checks);
+            if (finalDecided !== "waiting") result = finalDecided;
+          }
         } catch {
-          // Keep timeout outcome when final reconciliation read fails.
+          if (interrupted) result = "interrupted";
         } finally {
           clearTimeout(finalTimer);
         }

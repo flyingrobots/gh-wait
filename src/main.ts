@@ -5,6 +5,7 @@ import { formatDuration, formatLocalEta } from "./eta.ts";
 import { parse, type Target } from "./wait.ts";
 import { ref, wait } from "./waiter.ts";
 import { ghCli } from "./gh_cli.ts";
+import { ghRunCli, parseRun, waitRun, type RunTarget } from "./run_waiter.ts";
 const command = (intent: string) => ({
   intent,
   effects: {
@@ -26,6 +27,18 @@ const tool = defineTool({
     review: command(
       "Wait for a submitted review on this commit. review URL --head SHA --by LOGIN [--timeout SECONDS]",
     ),
+    run: {
+      intent:
+        "Wait for a GitHub Actions workflow run to complete. run URL [--timeout SECONDS] [--interval SECONDS]",
+      effects: {
+        reads: ["GitHub Actions workflow run"],
+        writes: [],
+        network: true,
+        idempotent: true,
+      },
+      secrets: ["GH_TOKEN", "GITHUB_TOKEN"],
+      emits: [{ ...ref, schema }],
+    },
   },
   retention: { count: 100 },
   human: (line) => {
@@ -56,15 +69,24 @@ const tool = defineTool({
   },
 });
 let target: Target | undefined;
+let runTarget: RunTarget | undefined;
 process.exitCode = await main(
   tool,
   ["gh-wait", ...process.argv.slice(2)],
   async (run) => {
+    if (runTarget) {
+      await waitRun(run, runTarget, ghRunCli);
+      return;
+    }
     if (!target) throw Error("Missing wait target");
     await wait(run, target, ghCli);
   },
   {
     resolved: (args, command) => {
+      if (command === "run") {
+        runTarget = parseRun(args);
+        return { command, ...runTarget };
+      }
       target = parse(command, args);
       return { command, ...target };
     },

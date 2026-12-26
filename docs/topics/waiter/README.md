@@ -68,6 +68,17 @@ bun packages/gh-wait/src/main.ts run "https://github.com/OWNER/REPO/actions/runs
 
 Exits `0` on `success`, `1` on `failure` / `cancelled` / `skipped` / `neutral`, `2` on GitHub read failure, `8` on timeout, and `130` on interrupt.
 
+## Tag
+
+Wait locally for a GitHub tag reference to appear:
+
+```sh
+bun packages/gh-wait/src/main.ts tag OWNER/REPO TAG \
+  --timeout 1800 --interval 30 --human
+```
+
+Exits `0` when the tag appears, `2` on non-404 GitHub read failure, `8` on timeout, and `130` on interrupt.
+
 ## Arguments
 
 Place the URL immediately after the command. Use `https://github.com/OWNER/REPO/pull/NUMBER` with a positive decimal number through 2147483647 and no trailing slash. Table 1 lists the options.

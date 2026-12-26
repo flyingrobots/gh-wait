@@ -57,6 +57,17 @@ _Listing 3. A matching submitted review ends the wait even when the reviewer req
 
 A review in state `APPROVED`, `COMMENTED` or `CHANGES_REQUESTED` on that commit yields `reviewed`. Inspect the verdict and findings before deciding what to do next.
 
+## Run
+
+Wait locally for a GitHub Actions workflow run to complete without burning agent turns on timers or manual polls:
+
+```sh
+bun packages/gh-wait/src/main.ts run "https://github.com/OWNER/REPO/actions/runs/RUN_ID" \
+  --timeout 1800 --interval 30 --human
+```
+
+Exits `0` on `success`, `1` on `failure` / `cancelled` / `skipped` / `neutral`, `2` on GitHub read failure, `8` on timeout, and `130` on interrupt.
+
 ## Arguments
 
 Place the URL immediately after the command. Use `https://github.com/OWNER/REPO/pull/NUMBER` with a positive decimal number through 2147483647 and no trailing slash. Table 1 lists the options.

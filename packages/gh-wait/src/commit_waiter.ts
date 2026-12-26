@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { exits, type Outcome } from "./wait.ts";
 import { ref, type Sink } from "./waiter.ts";
 
@@ -124,51 +125,84 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** Production adapter calling `gh api` for commit check-runs. */
+/** Production adapter calling `gh api` for commit check-runs (Node- and Bun-compatible). */
 export const ghCommitCli: CommitPort = {
-  async read(
-    target: CommitTarget,
-    signal: AbortSignal,
-  ): Promise<CommitSnapshot> {
-    const proc = Bun.spawn(
-      [
-        "gh",
-        "api",
-        "--hostname",
-        "github.com",
-        `repos/${target.owner}/${target.name}/commits/${target.sha}/check-runs`,
-      ],
-      { stdout: "pipe", stderr: "pipe", signal, killSignal: "SIGKILL" },
-    );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    if (exitCode !== 0) {
-      throw Error(stderr.trim() || `gh api exited with status ${exitCode}`);
-    }
-    const parsed = JSON.parse(stdout) as { check_runs?: unknown };
-    if (!Array.isArray(parsed.check_runs)) {
-      throw Error("gh api returned missing check_runs array");
-    }
-    const checks: CommitCheck[] = parsed.check_runs.map((entry) => {
-      const item = entry as {
-        name?: unknown;
-        status?: unknown;
-        conclusion?: unknown;
-      };
-      if (typeof item.status !== "string" || !item.status) {
-        throw Error("gh api returned check-run with missing status");
+  read(target: CommitTarget, signal: AbortSignal): Promise<CommitSnapshot> {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) {
+        reject(Error("aborted"));
+        return;
       }
-      return {
-        name: typeof item.name === "string" ? item.name : "check",
-        status: item.status,
-        conclusion:
-          typeof item.conclusion === "string" ? item.conclusion : null,
+      const child = spawn(
+        "gh",
+        [
+          "api",
+          "--hostname",
+          "github.com",
+          `repos/${target.owner}/${target.name}/commits/${target.sha}/check-runs`,
+        ],
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+      const done = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        fn();
       };
+      const onAbort = () => {
+        child.kill("SIGKILL");
+        done(() => reject(Error("aborted")));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      child.on("error", (err) => done(() => reject(err)));
+      child.on("close", (exitCode) => {
+        done(() => {
+          if (exitCode !== 0) {
+            reject(
+              Error(stderr.trim() || `gh api exited with status ${exitCode}`),
+            );
+            return;
+          }
+          try {
+            const parsed = JSON.parse(stdout) as { check_runs?: unknown };
+            if (!Array.isArray(parsed.check_runs)) {
+              reject(Error("gh api returned missing check_runs array"));
+              return;
+            }
+            const checks: CommitCheck[] = parsed.check_runs.map((entry) => {
+              const item = entry as {
+                name?: unknown;
+                status?: unknown;
+                conclusion?: unknown;
+              };
+              if (typeof item.status !== "string" || !item.status) {
+                throw Error("gh api returned check-run with missing status");
+              }
+              return {
+                name: typeof item.name === "string" ? item.name : "check",
+                status: item.status,
+                conclusion:
+                  typeof item.conclusion === "string" ? item.conclusion : null,
+              };
+            });
+            resolve({ checks });
+          } catch (err) {
+            reject(err);
+          }
+        });
+      });
     });
-    return { checks };
   },
 };
 

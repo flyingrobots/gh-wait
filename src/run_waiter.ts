@@ -104,11 +104,11 @@ export const ghRunCli: RunPort = {
         "view",
         target.runId,
         "--repo",
-        target.repo,
+        `github.com/${target.repo}`,
         "--json",
         "status,conclusion,headSha,workflowName",
       ],
-      { stdout: "pipe", stderr: "pipe", signal },
+      { stdout: "pipe", stderr: "pipe", signal, killSignal: "SIGKILL" },
     );
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(proc.stdout).text(),
@@ -211,6 +211,10 @@ export async function waitRun(
           break;
         }
         result = "unavailable";
+        break;
+      }
+      if (interrupted) {
+        result = "interrupted";
         break;
       }
       const decided = decideRun(last);

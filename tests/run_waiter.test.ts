@@ -136,4 +136,20 @@ describe("waitRun", () => {
     expect(errRec.getStatus()).toBe(2);
     expect(errRec.errors).toHaveLength(1);
   });
+
+  it("exits 8 on timeout when run remains pending past deadline", async () => {
+    const rec = recordingSink();
+    const outcome = await waitRun(
+      rec.sink,
+      parseRun([runUrl, "--timeout", "1", "--interval", "5"]),
+      {
+        async read() {
+          return { status: "in_progress", conclusion: null };
+        },
+      },
+    );
+    expect(outcome).toBe("timeout");
+    expect(rec.getStatus()).toBe(8);
+    expect(rec.results.at(-1)?.outcome).toBe("timeout");
+  });
 });

@@ -432,10 +432,19 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-mkdir -p "$STAGE/bin" "$STAGE/skills"
-(cd "$REPO_DIR" &&
-  bun build --compile packages/gh-wait/src/main.ts --outfile "$STAGE/bin/gh-wait" </dev/null >/dev/null &&
-  bun build --compile packages/gh-wait-view/src/main.ts --outfile "$STAGE/bin/gh-wait-view" </dev/null >/dev/null)
+# bun build --compile can leave a large .*.bun-build file in the directory it
+# runs from, so it runs in the staging directory and never in the checkout.
+# Each program is bundled in the checkout first: compiling the sources from
+# elsewhere would write the checkout's path into the binary.
+BUILD="$STAGE/.build"
+mkdir -p "$STAGE/bin" "$STAGE/skills" "$BUILD"
+for name in "${BINARIES[@]}"; do
+  (cd "$REPO_DIR" &&
+    bun build --target=bun "packages/$name/src/main.ts" --outfile "$BUILD/$name.js" </dev/null >/dev/null)
+  (cd "$BUILD" &&
+    bun build --compile "$name.js" --outfile "$STAGE/bin/$name" </dev/null >/dev/null)
+done
+rm -rf "$BUILD"
 cp -R "$REPO_DIR/skills/gh-wait" "$STAGE/skills/gh-wait"
 
 # Smoke-test the staged binaries from a scratch directory, with receipts and

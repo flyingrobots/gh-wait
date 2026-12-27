@@ -360,7 +360,7 @@ function committedCheckout(s: ReturnType<typeof sandbox>) {
   };
 }
 
-it.skip("leaves a clean checkout clean when Bun leaves build files behind", () => {
+it("leaves a clean checkout clean when Bun leaves build files behind", () => {
   const s = sandbox();
   try {
     const c = committedCheckout(s);
@@ -379,7 +379,7 @@ it.skip("leaves a clean checkout clean when Bun leaves build files behind", () =
   }
 }, 120000);
 
-it.skip("records a clean checkout as clean when Bun leaves build files behind", () => {
+it("records a clean checkout as clean when Bun leaves build files behind", () => {
   const s = sandbox();
   try {
     const c = committedCheckout(s);

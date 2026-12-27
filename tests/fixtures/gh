@@ -1,8 +1,18 @@
 #!/usr/bin/env bun
 import { existsSync, appendFileSync, writeFileSync, watch } from "node:fs";
 if (process.argv[2] === "event") {
+  if (process.env.SCENARIO === "limit_exceeded") {
+    console.error(
+      "HTTP 422: Subscription limit exceeded. Delete a subscription, or wait for one to expire. (https://api.github.com/event-subscriptions)",
+    );
+    console.error("EventSubscription. limit_exceeded");
+    process.exit(1);
+  }
   if (process.env.SCENARIO !== "resume" || !existsSync("observed"))
     console.error("Listening for events.");
+  if (process.env.SCENARIO === "cleanup") {
+    writeFileSync("listener_started", "yes");
+  }
   setInterval(() => {}, 1000);
   if (["change", "late"].includes(process.env.SCENARIO ?? "")) {
     const watcher = watch(".", notify);
@@ -21,6 +31,34 @@ if (process.argv[2] === "event") {
     notify();
   }
 } else if (process.argv[2] === "api") {
+  const args = process.argv.slice(3);
+  if (args.includes("-X") && args.includes("DELETE")) {
+    const target = args.find((a) => a.startsWith("/event-subscriptions/"));
+    if (target) appendFileSync("deleted_subscriptions", target + "\n");
+    process.exit(0);
+  }
+  if (args.includes("/event-subscriptions")) {
+    const targetUrl =
+      process.env.SUB_URL ?? "https://github.com/flyingrobots/bijou/pull/1238";
+    const subscriptions = [
+      {
+        id: "sub_preexisting",
+        resource_url: targetUrl,
+      },
+      {
+        id: "sub_other_pr",
+        resource_url: "https://github.com/flyingrobots/other/pull/99",
+      },
+    ];
+    if (process.env.SCENARIO === "cleanup" && existsSync("listener_started")) {
+      subscriptions.push({
+        id: "sub_created_by_run",
+        resource_url: targetUrl,
+      });
+    }
+    console.log(JSON.stringify({ subscriptions }));
+    process.exit(0);
+  }
   if (process.argv.some((a) => a.includes("actions/runs"))) {
     console.log(JSON.stringify({ workflow_runs: [] }));
     process.exit(0);

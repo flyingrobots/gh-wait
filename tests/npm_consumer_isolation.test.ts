@@ -64,6 +64,10 @@ if (process.argv[2] === "event") {
   }, 20);
   setTimeout(() => process.exit(0), 5000);
 } else if (process.argv[2] === "api") {
+  if (process.argv.some((a) => a.includes("/event-subscriptions"))) {
+    console.log(JSON.stringify({ subscriptions: [] }));
+    process.exit(0);
+  }
   if (process.argv.some((a) => a.includes("actions/runs"))) {
     console.log(JSON.stringify({ workflow_runs: [] }));
     process.exit(0);

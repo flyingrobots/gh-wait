@@ -12,6 +12,7 @@ import {
 import { listen, type Trigger } from "./listen.ts";
 import { clockAction } from "./clock.ts";
 import { buildWaitingFor, computeEta, type DurationHistory } from "./eta.ts";
+import { SubscriptionLimitError } from "./github_events.ts";
 import type { PullRequestPort } from "./pull_request_port.ts";
 /** The writer calls the waiter makes; a test can supply a recording fake. */
 export type Sink = Pick<Run, "result" | "error" | "end">;
@@ -82,6 +83,7 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
   let result: Outcome;
+  let subscriptionLimit: SubscriptionLimitError | undefined;
   let recovering = false;
   try {
     if (port.history) {
@@ -118,7 +120,10 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
           },
           { signal },
         );
-      } catch {
+      } catch (err) {
+        if (err instanceof SubscriptionLimitError) {
+          subscriptionLimit = err;
+        }
         result = "unavailable";
       }
       // An expired connection can reject before the watchdog gets a turn.
@@ -163,7 +168,18 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
   }
-  if (result === "unavailable" || result === "disconnected")
+  if (
+    subscriptionLimit &&
+    (result === "unavailable" || result === "disconnected")
+  )
+    run.error({
+      code: subscriptionLimit.code,
+      problem:
+        "GitHub event subscription limit exceeded (HTTP 422: EventSubscription.limit_exceeded)",
+      remedy:
+        "List active subscriptions with `gh api /event-subscriptions` and delete stale ones with `gh api -X DELETE /event-subscriptions/<id>`, then retry.",
+    });
+  else if (result === "unavailable" || result === "disconnected")
     run.error({
       code: "github." + result,
       problem: "GitHub observation ended without a complete answer",

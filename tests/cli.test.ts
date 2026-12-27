@@ -3,7 +3,11 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { SCHEMAS, checkRecord } from "parley-vous/write";
-import { snapshotSchema as schema } from "@flyingrobots/gh-wait-schema";
+import {
+  resultSchemas,
+  snapshotSchema as schema,
+} from "@flyingrobots/gh-wait-schema";
+import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 const sha = "a".repeat(40);
 const url = "https://github.com/flyingrobots/bijou/pull/1238";
@@ -64,6 +68,44 @@ it("observes a pending check and wakes on a suite event, leaving a real stream a
       .sort()
       .flatMap((file) => lines(readFileSync(join(f.history, file), "utf8")));
     expect(history.map((r) => r.seq)).toEqual(receipt.map((r) => r.seq));
+  } finally {
+    rmSync(f.dir, { recursive: true });
+  }
+}, 10000);
+it("validates CLI 1.1.0 envelopes through both public snapshot schemas", () => {
+  const f = fixture();
+  try {
+    const p = f.run(["checks", url, "--head", sha, "--timeout", "4"], "change");
+    expect(p.exitCode).toBe(0);
+    const snapshots = lines(p.stdout.toString()).filter(
+      (r) => r.event === "result",
+    );
+    expect(snapshots.map((r) => [r.outcome, r.trigger])).toEqual([
+      ["waiting", "attach"],
+      ["passed", "stop"],
+    ]);
+    const entries = resultSchemas.filter(
+      (entry) => entry.id === "gh-wait.snapshot" && entry.version === "1.1.0",
+    );
+    expect(entries).toHaveLength(1);
+    for (const definition of [
+      schema,
+      ...entries.map((entry) => entry.schema),
+    ]) {
+      const validate = new Ajv2020().compile(definition);
+      for (const record of snapshots) {
+        expect(validate(record), JSON.stringify(validate.errors)).toBe(true);
+        expect(validate({ ...record, outcome: "PASSED" })).toBe(false);
+        expect(validate({ ...record, trigger: "ATTACH" })).toBe(false);
+        expect(
+          validate({
+            ...record,
+            _schema: { ...record._schema, version: "1.0.0" },
+          }),
+        ).toBe(false);
+        expect(validate({ ...record, pending: -1 })).toBe(false);
+      }
+    }
   } finally {
     rmSync(f.dir, { recursive: true });
   }

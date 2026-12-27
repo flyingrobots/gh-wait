@@ -209,7 +209,12 @@ describe("isolated npm consumer installation on Node 22+ (#21)", () => {
         "node",
         [
           "-e",
-          `import("@flyingrobots/gh-wait-schema").then((m) => { console.log(m.SNAPSHOT_SCHEMA_REF.id, m.snapshotSchema.$id); })`,
+          `import("@flyingrobots/gh-wait-schema").then((m) => {
+            const entry = m.resultSchemas.find(({ id, version }) =>
+              id === m.SNAPSHOT_SCHEMA_REF.id && version === m.SNAPSHOT_SCHEMA_REF.version);
+            require("node:assert/strict").deepEqual(entry?.schema, m.snapshotSchema);
+            console.log(m.SNAPSHOT_SCHEMA_REF.id, m.snapshotSchema.$id);
+          })`,
         ],
         consumerDir,
         isolatedEnv,

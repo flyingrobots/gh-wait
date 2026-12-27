@@ -179,3 +179,80 @@ it("keeps independent and ambiguous same-name failures", () => {
   }
   expect(decide(target(), history(bad, job(1, "SUCCESS"), ok))).toBe("failed");
 });
+
+it("fails fast on attach when PR mergeStateStatus is DIRTY with no checks running (#66)", async () => {
+  const dirty: Snapshot = {
+    ...snapshot(bot),
+    mergeStateStatus: "DIRTY",
+    mergeable: "CONFLICTING",
+    baseRefName: "develop",
+  };
+  const port = new FakePullRequest([dirty]);
+  const out = recordingSink();
+  await wait(out.sink, target("--expect", "ci"), port);
+  expect(out.results).toMatchObject([
+    { outcome: "unavailable", trigger: "stop", pending: 1 },
+  ]);
+  expect(out.errors).toEqual([
+    expect.objectContaining({
+      code: "github.merge_conflict",
+      problem: expect.stringContaining("mergeStateStatus=DIRTY"),
+      remedy: expect.stringContaining("origin/develop"),
+    }),
+  ]);
+  expect(out.status()).toBe(2);
+  expect(port.reads).toBe(1);
+});
+
+it("fails fast on event when PR transitions to DIRTY with no checks running (#66)", async () => {
+  const cleanPending: Snapshot = {
+    ...snapshot(bot),
+    mergeStateStatus: "CLEAN",
+    baseRefName: "main",
+  };
+  const dirty: Snapshot = {
+    ...snapshot(bot),
+    mergeStateStatus: "DIRTY",
+    baseRefName: "main",
+  };
+  const port = new FakePullRequest([cleanPending, dirty]);
+  const out = recordingSink();
+  await wait(out.sink, target("--expect", "ci"), port);
+  expect(out.results.map((r) => [r.outcome, r.trigger])).toEqual([
+    ["waiting", "attach"],
+    ["unavailable", "stop"],
+  ]);
+  expect(out.errors).toEqual([
+    expect.objectContaining({
+      code: "github.merge_conflict",
+      remedy: expect.stringContaining("origin/main"),
+    }),
+  ]);
+  expect(out.status()).toBe(2);
+  expect(port.reads).toBe(2);
+});
+
+it("does not fail fast on an unrelated CLEAN PR waiting for checks (#66)", async () => {
+  const cleanWaiting: Snapshot = {
+    ...snapshot(bot),
+    mergeStateStatus: "CLEAN",
+    mergeable: "MERGEABLE",
+    baseRefName: "main",
+  };
+  const cleanPassed: Snapshot = {
+    ...snapshot(bot, ["ci", "SUCCESS"]),
+    mergeStateStatus: "CLEAN",
+    mergeable: "MERGEABLE",
+    baseRefName: "main",
+  };
+  const port = new FakePullRequest([cleanWaiting, cleanPassed]);
+  const out = recordingSink();
+  await wait(out.sink, target("--expect", "ci"), port);
+  expect(out.results.map((r) => [r.outcome, r.trigger])).toEqual([
+    ["waiting", "attach"],
+    ["passed", "stop"],
+  ]);
+  expect(out.errors).toEqual([]);
+  expect(out.status()).toBe(0);
+  expect(port.reads).toBe(2);
+});

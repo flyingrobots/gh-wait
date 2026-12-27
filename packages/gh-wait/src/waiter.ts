@@ -4,6 +4,7 @@ import {
   decide,
   effectiveChecks,
   exits,
+  isBlockedByConflict,
   missing,
   type Target,
   type Outcome,
@@ -179,7 +180,22 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
       remedy:
         "List active subscriptions with `gh api /event-subscriptions` and delete stale ones with `gh api -X DELETE /event-subscriptions/<id>`, then retry.",
     });
-  else if (result === "unavailable" || result === "disconnected")
+  else if (
+    result === "unavailable" &&
+    last &&
+    isBlockedByConflict(target, last)
+  ) {
+    const baseRef = last.baseRefName ?? "main";
+    const status =
+      last.mergeStateStatus === "DIRTY"
+        ? "mergeStateStatus=DIRTY"
+        : "mergeable=CONFLICTING";
+    run.error({
+      code: "github.merge_conflict",
+      problem: `Pull request has merge conflicts (${status}) and no checks are running on this head`,
+      remedy: `Merge or rebase onto origin/${baseRef} to resolve conflicts, push the updated head, and re-run gh-wait checks with the new --head SHA.`,
+    });
+  } else if (result === "unavailable" || result === "disconnected")
     run.error({
       code: "github." + result,
       problem: "GitHub observation ended without a complete answer",

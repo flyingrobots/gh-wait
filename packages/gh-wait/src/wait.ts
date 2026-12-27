@@ -27,6 +27,9 @@ export type Check = {
 export type Snapshot = {
   head: string;
   state: "OPEN" | "CLOSED" | "MERGED";
+  mergeStateStatus?: string;
+  mergeable?: string;
+  baseRefName?: string;
   checks: Check[];
   reviews: { head: string; login: string; state: string }[];
 };
@@ -145,6 +148,15 @@ export function effectiveChecks(checks: Check[]): Check[] {
     return !group || group.ambiguous || c.suite.runNumber === group.latest;
   });
 }
+export function isConflicted(s: Snapshot): boolean {
+  return s.mergeStateStatus === "DIRTY" || s.mergeable === "CONFLICTING";
+}
+export function isBlockedByConflict(target: Target, s: Snapshot): boolean {
+  if (target.by) return false;
+  if (s.head !== target.head || s.state !== "OPEN") return false;
+  if (!isConflicted(s)) return false;
+  return !effectiveChecks(s.checks).some((c) => c.state === "PENDING");
+}
 export function decide(target: Target, s: Snapshot): Outcome | "waiting" {
   if (s.head !== target.head) return "superseded";
   if (s.state !== "OPEN") return "closed";
@@ -157,12 +169,20 @@ export function decide(target: Target, s: Snapshot): Outcome | "waiting" {
     )
       ? "reviewed"
       : "waiting";
+  const effective = effectiveChecks(s.checks);
+  const hasPending = effective.some((c) => c.state === "PENDING");
   // Right after a push, a fast app check can finish before the CI workflows
   // register, so the reported set alone cannot show the run is complete.
   // Named expectations close that gap.
-  if (missing(target, s)) return "waiting";
-  const states = effectiveChecks(s.checks).map((c) => c.state);
-  if (!states.length || states.includes("PENDING")) return "waiting";
+  // When a PR has merge conflicts and no checks are running on the head,
+  // GitHub Actions will not schedule PR checks; fail fast instead of waiting
+  // until timeout for MISSING checks.
+  if (missing(target, s)) {
+    return isConflicted(s) && !hasPending ? "unavailable" : "waiting";
+  }
+  const states = effective.map((c) => c.state);
+  if (!states.length) return isConflicted(s) ? "unavailable" : "waiting";
+  if (states.includes("PENDING")) return "waiting";
   if (states.some((c) => !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c)))
     return "failed";
   return states.includes("SUCCESS") ? "passed" : "no_success";

@@ -6,6 +6,9 @@ import type { Target, Snapshot } from "./wait.ts";
 const common = {
   headRefOid: z.string().regex(/^[0-9a-f]{40}$/),
   state: z.enum(["OPEN", "MERGED", "CLOSED"]),
+  mergeStateStatus: z.string().nullable().optional(),
+  mergeable: z.string().nullable().optional(),
+  baseRefName: z.string().nullable().optional(),
 };
 const check = z.discriminatedUnion("__typename", [
   z.object({
@@ -79,6 +82,11 @@ export function decode(t: Target, input: unknown): Snapshot {
   const result: Snapshot = {
     head: first.headRefOid,
     state: first.state,
+    ...(first.mergeStateStatus
+      ? { mergeStateStatus: first.mergeStateStatus }
+      : {}),
+    ...(first.mergeable ? { mergeable: first.mergeable } : {}),
+    ...(first.baseRefName ? { baseRefName: first.baseRefName } : {}),
     checks: [],
     reviews: [],
   };
@@ -157,7 +165,7 @@ export async function inspect(t: Target, signal: AbortSignal) {
     ? "reviews(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{state author{login} commit{oid}}}"
     : "commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion startedAt checkSuite{app{slug} workflowRun{runNumber event workflow{id}}}} ... on StatusContext{context state}}}}}}}";
   const query =
-    "query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){headRefOid state " +
+    "query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){headRefOid state mergeStateStatus mergeable baseRefName " +
     fields +
     "}}}";
   const [owner, repo] = t.repo.split("/");

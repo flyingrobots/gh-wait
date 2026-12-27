@@ -394,3 +394,130 @@ describe("superseded workflow runs on the same commit (#6)", () => {
     ).toBe("failed");
   });
 });
+
+describe("merge conflict fail-fast (#66)", () => {
+  const expecting = parse("checks", [...args, "--expect", "ci"]);
+  const bot = { name: "CodeRabbit", state: "SKIPPED" };
+
+  it("returns unavailable when mergeStateStatus is DIRTY with no checks reported", () => {
+    expect(
+      decide(checks, {
+        ...base,
+        mergeStateStatus: "DIRTY",
+        checks: [],
+      }),
+    ).toBe("unavailable");
+  });
+
+  it("returns unavailable when mergeStateStatus is DIRTY with expected checks missing and no checks running", () => {
+    expect(
+      decide(expecting, {
+        ...base,
+        mergeStateStatus: "DIRTY",
+        checks: [bot],
+      }),
+    ).toBe("unavailable");
+  });
+
+  it("returns unavailable when mergeable is CONFLICTING with no checks running", () => {
+    expect(
+      decide(expecting, {
+        ...base,
+        mergeable: "CONFLICTING",
+        checks: [],
+      }),
+    ).toBe("unavailable");
+  });
+
+  it("keeps waiting when mergeStateStatus is DIRTY but a check is still pending", () => {
+    expect(
+      decide(expecting, {
+        ...base,
+        mergeStateStatus: "DIRTY",
+        checks: [{ name: "ci", state: "PENDING" }],
+      }),
+    ).toBe("waiting");
+  });
+
+  it("keeps waiting for CLEAN or UNKNOWN PRs with missing or empty checks", () => {
+    for (const mergeStateStatus of ["CLEAN", "UNKNOWN", "BLOCKED", "BEHIND"]) {
+      expect(
+        decide(expecting, {
+          ...base,
+          mergeStateStatus,
+          checks: [bot],
+        }),
+      ).toBe("waiting");
+      expect(
+        decide(checks, {
+          ...base,
+          mergeStateStatus,
+          checks: [],
+        }),
+      ).toBe("waiting");
+    }
+  });
+
+  it("does not override completed checks when mergeStateStatus is DIRTY", () => {
+    expect(
+      decide(expecting, {
+        ...base,
+        mergeStateStatus: "DIRTY",
+        checks: [{ name: "ci", state: "SUCCESS" }],
+      }),
+    ).toBe("passed");
+    expect(
+      decide(expecting, {
+        ...base,
+        mergeStateStatus: "DIRTY",
+        checks: [{ name: "ci", state: "FAILURE" }],
+      }),
+    ).toBe("failed");
+  });
+
+  it("does not fail fast on review waits when mergeStateStatus is DIRTY", () => {
+    const review = parse("review", [...args, "--by", "alice"]);
+    expect(
+      decide(review, {
+        ...base,
+        mergeStateStatus: "DIRTY",
+        checks: [],
+        reviews: [],
+      }),
+    ).toBe("waiting");
+  });
+
+  it("decodes mergeStateStatus, mergeable, and baseRefName when present", () => {
+    const page = {
+      data: {
+        repository: {
+          pullRequest: {
+            state: "OPEN",
+            headRefOid: head,
+            mergeStateStatus: "DIRTY",
+            mergeable: "CONFLICTING",
+            baseRefName: "release/v1",
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    oid: head,
+                    statusCheckRollup: null,
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+    expect(decode(checks, [page])).toMatchObject({
+      head,
+      state: "OPEN",
+      mergeStateStatus: "DIRTY",
+      mergeable: "CONFLICTING",
+      baseRefName: "release/v1",
+      checks: [],
+    });
+  });
+});

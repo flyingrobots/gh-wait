@@ -28,6 +28,13 @@ console.log(parseCli(["checks", "--help"]));
 
 The raw JSON Schema is also exported at `@flyingrobots/gh-wait-schema/snapshot.schema.json`.
 
+The `gh-wait.snapshot` entry for version `1.1.0` in `resultSchemas` now
+validates the same complete JSONL record as `snapshotSchema`. Keep the envelope
+fields, including `_schema`, and use the lowercase wire values such as
+`passed` and `stop`. Earlier versions of the registry exposed an internal
+GraphQL payload description that rejected these records. The CLI output and
+wire version are unchanged.
+
 ## Documentation
 
 - [npm distribution contract](https://github.com/flyingrobots/gh-wait/blob/v0.1.0/docs/topics/npm-distribution/README.md)

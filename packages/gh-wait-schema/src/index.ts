@@ -1,4 +1,5 @@
 import snapshotSchemaJson from "@flyingrobots/gh-wait-schema/snapshot.schema.json" with { type: "json" };
+import { resultSchemas as cliResults } from "./generated/cli/cli.schemas.ts";
 import type { GhWaitSnapshot, SchemaRef } from "./generated/messages.ts";
 
 export type {
@@ -13,7 +14,6 @@ export { parseCli, renderUsage } from "./generated/cli/cli.parser.ts";
 export {
   commandArgSchemas,
   invocationSchema,
-  resultSchemas,
 } from "./generated/cli/cli.schemas.ts";
 export type {
   ChecksArgs,
@@ -33,6 +33,15 @@ export const SNAPSHOT_SCHEMA_REF = {
 
 export const snapshotSchema: Record<string, unknown> =
   snapshotSchemaJson as Record<string, unknown>;
+
+// The CLI generator describes GraphQL payloads. The public result registry
+// validates emitted Parley-vous records, including their envelope and wire enums.
+export const resultSchemas: typeof cliResults = cliResults.map((entry) =>
+  entry.id === SNAPSHOT_SCHEMA_REF.id &&
+  entry.version === SNAPSHOT_SCHEMA_REF.version
+    ? { ...entry, schema: snapshotSchema }
+    : entry,
+);
 
 /** Shared shape of a Parley-vous JSONL history record observed by gh-wait-view. */
 export type HistoryRecord = {

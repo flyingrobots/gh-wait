@@ -256,3 +256,47 @@ it("does not fail fast on an unrelated CLEAN PR waiting for checks (#66)", async
   expect(out.status()).toBe(0);
   expect(port.reads).toBe(2);
 });
+
+it("releases the owned subscription without aborting the read after a terminal settle", async () => {
+  const out = recordingSink();
+  const release = Promise.withResolvers<void>();
+  const settled = Promise.withResolvers<void>();
+  let reads = 0;
+  let closed = false;
+  let eventSignal: AbortSignal | undefined;
+  let readSignal: AbortSignal | undefined;
+  const done = wait(out.sink, target(), {
+    async *events(_, signal) {
+      eventSignal = signal;
+      try {
+        yield "event";
+        await new Promise<void>((resolve) => {
+          signal.addEventListener("abort", () => resolve(), { once: true });
+          void release.promise.then(resolve);
+        });
+      } finally {
+        closed = true;
+      }
+    },
+    async read(_, signal) {
+      readSignal = signal;
+      if (++reads === 1) return snapshot(["ci", "PENDING"]);
+      settled.resolve();
+      return snapshot(["ci", "FAILURE"]);
+    },
+  });
+  try {
+    await settled.promise;
+    await Bun.sleep(0);
+    expect(eventSignal?.aborted).toBe(true);
+    expect(readSignal?.aborted).toBe(false);
+    expect(closed).toBe(true);
+    await done;
+    expect(out.status()).toBe(1);
+    expect(out.results.map((r) => r.outcome)).toEqual(["waiting", "failed"]);
+    expect(reads).toBe(2);
+  } finally {
+    release.resolve();
+    await done;
+  }
+});

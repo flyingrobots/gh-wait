@@ -168,3 +168,52 @@ describe("listen post-event settle re-reads", () => {
     expect(elapsed).toBeLessThan(1_000);
   });
 });
+
+describe("terminal settle teardown", () => {
+  for (const simultaneous of [false, true]) {
+    it(`returns the settle result with ${simultaneous ? "a simultaneous event" : "an idle next()"}`, async () => {
+      const signal = new AbortController().signal;
+      const release = Promise.withResolvers<void>();
+      const settled = Promise.withResolvers<void>();
+      const closed = Promise.withResolvers<void>();
+      let reads = 0;
+      const reports: string[] = [];
+      async function* events(): AsyncGenerator<Trigger> {
+        try {
+          yield "event";
+          await release.promise;
+          yield "event";
+        } finally {
+          closed.resolve();
+        }
+      }
+      const result = listen(
+        target,
+        events(),
+        async () => {
+          if (++reads === 1) return snap(["ci", "PENDING"]);
+          if (simultaneous) release.resolve();
+          return snap(["ci", "SUCCESS"]);
+        },
+        (snapshot) => {
+          reports.push(snapshot.checks[0]!.state);
+          if (reads === 2) settled.resolve();
+        },
+        { signal, settleDelaysMs: [0] },
+      );
+      try {
+        await settled.promise;
+        // Give all queued microtasks a turn without releasing the idle generator.
+        expect(
+          await Promise.race([result, Bun.sleep(0).then(() => "blocked")]),
+        ).toBe("passed");
+        expect(reads).toBe(2);
+        expect(reports).toEqual(["PENDING", "SUCCESS"]);
+        expect(signal.aborted).toBe(false);
+      } finally {
+        release.resolve();
+        await closed.promise;
+      }
+    });
+  }
+});

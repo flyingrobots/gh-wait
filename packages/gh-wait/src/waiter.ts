@@ -111,16 +111,24 @@ export async function wait(run: Sink, target: Target, port: PullRequestPort) {
             }
           }
         }
-        result = await listen(
-          target,
-          port.events(target, signal),
-          () => port.read(target, signal),
-          (s, why) => {
-            last = s;
-            if (decide(target, s) === "waiting") publish("waiting", why);
-          },
-          { signal },
-        );
+        // Cancel only this subscription when a settle read finishes first.
+        // The outer signal still describes the wait deadline and recovery.
+        const subscription = new AbortController();
+        const eventsSignal = AbortSignal.any([signal, subscription.signal]);
+        try {
+          result = await listen(
+            target,
+            port.events(target, eventsSignal),
+            () => port.read(target, signal),
+            (s, why) => {
+              last = s;
+              if (decide(target, s) === "waiting") publish("waiting", why);
+            },
+            { signal },
+          );
+        } finally {
+          subscription.abort();
+        }
       } catch (err) {
         if (err instanceof SubscriptionLimitError) {
           subscriptionLimit = err;

@@ -117,6 +117,13 @@ export async function listen(
       settleIndex = why === "event" ? 0 : settleDelays.length;
     }
   } finally {
-    await iter.return?.().catch(() => undefined);
+    // An async generator queues return() behind an outstanding next(). Request
+    // closure, but let the subscription owner wake that read after listen exits.
+    try {
+      const closing = iter.return?.().catch(() => undefined);
+      if (!nextEvent) await closing;
+    } catch {
+      // A synchronous close failure must not replace the terminal result either.
+    }
   }
 }

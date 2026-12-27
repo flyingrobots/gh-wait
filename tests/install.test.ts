@@ -25,6 +25,7 @@ const marker = z.object({
   kind: z.literal("runtime"),
   version: z.string(),
   commit: z.string(),
+  dirty: z.boolean(),
 });
 
 function waitWith(exe: string, cwd: string) {
@@ -284,6 +285,120 @@ it("installs dependencies from a checkout with no parley-vous beside it", () => 
     expect(r.status).not.toBe(0);
     expect(readdirSync(join(s.root, "src-tree"))).toEqual(["gh-wait"]);
     expect(existsSync(s.prefix)).toBe(false);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+/**
+ * A committed checkout with empty programs, and a fake bun that behaves as
+ * Bun 1.4.5 does: `build --compile` leaves a temporary executable in the
+ * directory it runs from. Each built program only identifies itself.
+ */
+function committedCheckout(s: ReturnType<typeof sandbox>) {
+  const tree = join(s.root, "src-tree/gh-wait");
+  for (const name of ["gh-wait", "gh-wait-view"]) {
+    mkdirSync(join(tree, "packages", name, "src"), { recursive: true });
+    writeFileSync(join(tree, "packages", name, "src/main.ts"), "");
+  }
+  for (const f of ["install.sh", "package.json"])
+    copyFileSync(join(repo, f), join(tree, f));
+  cpSync(join(repo, "skills/gh-wait"), join(tree, "skills/gh-wait"), {
+    recursive: true,
+  });
+  const log = join(s.root, "compiled.log");
+  fakeTool(s.fakebin, "bun", [
+    "#!/bin/bash",
+    '[[ "$1" == build ]] || exit 0',
+    'compile="" entry="" out=""',
+    "while [[ $# -gt 0 ]]; do",
+    '  case "$1" in',
+    "    --compile) compile=1 ;;",
+    '    --outfile) out="$2"; shift ;;',
+    "    build | --*) ;;",
+    '    *) entry="$1" ;;',
+    "  esac",
+    "  shift",
+    "done",
+    '[[ -f "$entry" ]] || { echo "no entry $entry" >&2; exit 1; }',
+    'name="$(basename "$out")"',
+    'if [[ -n "$compile" ]]; then',
+    '  echo scrap > ".$name-00000000.bun-build"',
+    `  echo "$name" >> '${log}'`,
+    "fi",
+    'cat > "$out" <<EOF',
+    "#!/bin/sh",
+    'echo \'$name "tool":"$name"\'',
+    "EOF",
+    'chmod +x "$out"',
+  ]);
+  const git = (...args: string[]) => {
+    const p = Bun.spawnSync(["git", "-C", tree, ...args], {
+      env: {
+        PATH: "/usr/bin:/bin",
+        HOME: s.home,
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.com",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.com",
+      },
+    });
+    if (p.exitCode !== 0) throw Error(p.stderr.toString());
+    return p.stdout.toString();
+  };
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-q", "-m", "checkout");
+  return {
+    tree,
+    status: () => git("status", "--porcelain"),
+    compiled: () => readFileSync(log, "utf8").trim().split("\n"),
+    marker: () =>
+      marker.parse(
+        JSON.parse(readFileSync(join(s.prefix, ".gh-wait-runtime"), "utf8")),
+      ),
+  };
+}
+
+it("leaves a clean checkout clean when Bun leaves build files behind", () => {
+  const s = sandbox();
+  try {
+    const c = committedCheckout(s);
+    const r = s.run(["--skill=none"], join(c.tree, "install.sh"));
+    expect(r.err).toBe("");
+    expect(r.status).toBe(0);
+    expect(c.compiled()).toEqual(["gh-wait", "gh-wait-view"]);
+    expect(c.status()).toBe("");
+    expect(readdirSync(s.prefix).sort()).toEqual([
+      ".gh-wait-runtime",
+      "bin",
+      "skills",
+    ]);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("records a clean checkout as clean when Bun leaves build files behind", () => {
+  const s = sandbox();
+  try {
+    const c = committedCheckout(s);
+    const r = s.run(["--skill=none"], join(c.tree, "install.sh"));
+    expect(r.status).toBe(0);
+    expect(c.marker().dirty).toBe(false);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("records a checkout with uncommitted changes as dirty", () => {
+  const s = sandbox();
+  try {
+    const c = committedCheckout(s);
+    writeFileSync(join(c.tree, "packages/gh-wait/src/main.ts"), "// edited\n");
+    const r = s.run(["--skill=none"], join(c.tree, "install.sh"));
+    expect(r.status).toBe(0);
+    expect(c.marker().dirty).toBe(true);
   } finally {
     s.done();
   }

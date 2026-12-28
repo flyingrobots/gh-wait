@@ -329,6 +329,24 @@ export function setLockstep(root: string, version: string): string[] {
   return updated;
 }
 
+export function checkTagMatch(root: string, tag: string): VersionProblem[] {
+  const problems = checkLockstep(root);
+  if (problems.length > 0) {
+    return problems;
+  }
+  const expected = readJsonManifest(root, "package.json").version;
+  const expectedTag = `v${expected}`;
+  if (tag !== expectedTag) {
+    return [
+      {
+        path: "tag",
+        problem: `release tag ${JSON.stringify(tag)} does not match lock-step version ${JSON.stringify(expectedTag)} across Cargo.toml, package.json, and jsr.json`,
+      },
+    ];
+  }
+  return [];
+}
+
 function main(argv: string[]): number {
   const root = resolve(import.meta.dir, "..");
   if (argv[0] === "--check" && argv.length === 1) {
@@ -341,12 +359,25 @@ function main(argv: string[]): number {
     console.log(`versions:check: all packages locked at ${version}`);
     return 0;
   }
+  if (argv[0] === "--check-tag" && argv.length === 2 && argv[1]) {
+    const problems = checkTagMatch(root, argv[1]);
+    if (problems.length > 0) {
+      for (const p of problems) console.error(`${p.path}: ${p.problem}`);
+      return 1;
+    }
+    console.log(
+      `versions:check-tag: ${argv[1]} matches all lock-step manifests`,
+    );
+    return 0;
+  }
   if (argv[0] === "--set" && argv.length === 2 && argv[1]) {
     const files = setLockstep(root, argv[1]);
     console.log(`set lock-step version ${argv[1]} in ${files.join(", ")}`);
     return 0;
   }
-  console.error("usage: versions.ts --check | --set <semver>");
+  console.error(
+    "usage: versions.ts --check | --check-tag <vX.Y.Z> | --set <semver>",
+  );
   return 2;
 }
 

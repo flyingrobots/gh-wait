@@ -18,6 +18,8 @@ export const JSR_MANIFESTS = ["packages/gh-wait-schema/jsr.json"] as const;
 
 export const CARGO_MANIFEST = "Cargo.toml" as const;
 
+export const CARGO_LOCK = "Cargo.lock" as const;
+
 export const INTERNAL_DEPS = ["@flyingrobots/gh-wait-schema"] as const;
 
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -83,6 +85,60 @@ function updateCargoWorkspaceVersion(root: string, version: string): void {
     );
   }
   writeFileSync(cargoPath, updated.join("\n"), "utf8");
+}
+
+function readCargoLockWorkspacePackages(
+  root: string,
+): Array<{ name: string; version: string }> | undefined {
+  const lockPath = join(root, CARGO_LOCK);
+  if (!existsSync(lockPath)) {
+    return undefined;
+  }
+  const parsed: unknown = Bun.TOML.parse(readFileSync(lockPath, "utf8"));
+  if (!isRecord(parsed) || !Array.isArray(parsed.package)) {
+    return undefined;
+  }
+  const workspacePackages: Array<{ name: string; version: string }> = [];
+  for (const entry of parsed.package) {
+    if (!isRecord(entry)) continue;
+    if (entry.source !== undefined) continue;
+    if (typeof entry.name === "string" && typeof entry.version === "string") {
+      workspacePackages.push({ name: entry.name, version: entry.version });
+    }
+  }
+  return workspacePackages;
+}
+
+function updateCargoLockWorkspaceVersions(
+  root: string,
+  version: string,
+): boolean {
+  const lockPath = join(root, CARGO_LOCK);
+  if (!existsSync(lockPath)) {
+    return false;
+  }
+  const blocks = readFileSync(lockPath, "utf8").split(/(?=^\[\[package\]\]$)/m);
+  let replacedCount = 0;
+  const updated = blocks.map((block) => {
+    if (!block.startsWith("[[package]]")) {
+      return block;
+    }
+    if (/^source\s*=/m.test(block)) {
+      return block;
+    }
+    if (/^version\s*=\s*"[^"]*"/m.test(block)) {
+      replacedCount += 1;
+      return block.replace(/^version\s*=\s*"[^"]*"/m, `version = "${version}"`);
+    }
+    return block;
+  });
+  if (replacedCount === 0) {
+    throw new Error(
+      `could not find workspace package entries in ${CARGO_LOCK}`,
+    );
+  }
+  writeFileSync(lockPath, updated.join(""), "utf8");
+  return true;
 }
 
 export function checkLockstep(root: string): VersionProblem[] {
@@ -154,6 +210,18 @@ export function checkLockstep(root: string): VersionProblem[] {
     });
   }
 
+  const lockPackages = readCargoLockWorkspacePackages(root);
+  if (lockPackages !== undefined) {
+    for (const pkg of lockPackages) {
+      if (pkg.version !== expected) {
+        problems.push({
+          path: CARGO_LOCK,
+          problem: `workspace package ${pkg.name} version ${JSON.stringify(pkg.version)} does not match root lock-step version ${JSON.stringify(expected)}`,
+        });
+      }
+    }
+  }
+
   return problems;
 }
 
@@ -189,6 +257,9 @@ export function setLockstep(root: string, version: string): string[] {
   }
   updateCargoWorkspaceVersion(root, version);
   updated.push(CARGO_MANIFEST);
+  if (updateCargoLockWorkspaceVersions(root, version)) {
+    updated.push(CARGO_LOCK);
+  }
   return updated;
 }
 

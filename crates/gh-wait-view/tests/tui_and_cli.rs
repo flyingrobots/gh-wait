@@ -91,6 +91,99 @@ fn cli_help_prints_expected_synopsis_and_exits_zero() {
 }
 
 #[test]
+fn cli_version_prints_version_and_exits_zero() {
+    let output = Command::new(env!("CARGO_BIN_EXE_gh-wait-view"))
+        .arg("--version")
+        .output()
+        .expect("run gh-wait-view --version");
+    assert!(
+        output.status.success(),
+        "expected exit 0 for --version, got {:?}: stderr={}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+    assert!(
+        stdout.trim().starts_with("gh-wait-view "),
+        "unexpected --version stdout: {stdout:?}"
+    );
+}
+
+#[test]
+fn viewport_tracks_selected_node_vertically_and_horizontally() {
+    // 3-layer slice (#1 -> #2 -> #3/#4 + descendant ghost) exceeds 9-line DAG budget at 80x24.
+    let graph = parse_graph(DEEP_DAG).expect("valid deep dag");
+    let mut model = ViewModel::new(
+        Feed {
+            graph: Some(graph),
+            stamp: "12:00:00".to_owned(),
+            rows: Vec::new(),
+            warnings: Vec::new(),
+        },
+        "o/r#2".to_owned(),
+        80,
+        24,
+    );
+    // Navigate down to child #3; viewport must scroll so #3 is rendered.
+    model.handle_key(key(KeyCode::Down));
+    assert_eq!(model.selected(), "o/r#3");
+    let screen_down = render_to_string(&model, 80, 24);
+    assert!(
+        screen_down.contains("#3 unlocks"),
+        "selected child #3 must be visible in 80x24 viewport:\n{screen_down}"
+    );
+
+    // Wide sibling layer (8 children > 80 cols): navigating right keeps selected rightmost child visible.
+    let wide_dag = r#"{
+      "nodes": [
+        { "id": "o/r#1", "title": "Focus", "state": "wip" },
+        { "id": "o/r#10", "title": "C10", "state": "blocked" },
+        { "id": "o/r#11", "title": "C11", "state": "blocked" },
+        { "id": "o/r#12", "title": "C12", "state": "blocked" },
+        { "id": "o/r#13", "title": "C13", "state": "blocked" },
+        { "id": "o/r#14", "title": "C14", "state": "blocked" },
+        { "id": "o/r#15", "title": "C15", "state": "blocked" },
+        { "id": "o/r#16", "title": "C16", "state": "blocked" },
+        { "id": "o/r#17", "title": "C17", "state": "blocked" }
+      ],
+      "edges": {
+        "declared": [
+          { "from": "o/r#1", "to": "o/r#10" },
+          { "from": "o/r#1", "to": "o/r#11" },
+          { "from": "o/r#1", "to": "o/r#12" },
+          { "from": "o/r#1", "to": "o/r#13" },
+          { "from": "o/r#1", "to": "o/r#14" },
+          { "from": "o/r#1", "to": "o/r#15" },
+          { "from": "o/r#1", "to": "o/r#16" },
+          { "from": "o/r#1", "to": "o/r#17" }
+        ]
+      }
+    }"#;
+    let wide_graph = parse_graph(wide_dag).expect("valid wide dag");
+    let mut wide_model = ViewModel::new(
+        Feed {
+            graph: Some(wide_graph),
+            stamp: "12:00:00".to_owned(),
+            rows: Vec::new(),
+            warnings: Vec::new(),
+        },
+        "o/r#1".to_owned(),
+        80,
+        24,
+    );
+    wide_model.handle_key(key(KeyCode::Down));
+    for _ in 0..7 {
+        wide_model.handle_key(key(KeyCode::Right));
+    }
+    assert_eq!(wide_model.selected(), "o/r#17");
+    let screen_wide = render_to_string(&wide_model, 80, 24);
+    assert!(
+        screen_wide.contains("#17 unlocks"),
+        "selected rightmost child #17 must be visible in 80x24 viewport:\n{screen_wide}"
+    );
+}
+
+#[test]
 fn test_backend_renders_listing_1_layout_at_80x24() {
     let graph = parse_graph(LISTING_1_DAG).expect("valid listing 1 dag");
     let history_text = concat!(

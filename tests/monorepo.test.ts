@@ -23,6 +23,7 @@ function copyPackageManifests(): string {
   for (const rel of [
     "package.json",
     "Cargo.toml",
+    "Cargo.lock",
     "packages/gh-wait-schema/jsr.json",
     ...PACKAGES.map((p) => `${p}/package.json`),
   ]) {
@@ -92,6 +93,33 @@ describe("monorepo lock-step versioning and shared schema package", () => {
         "Cargo.toml",
         "packages/gh-wait-schema/jsr.json",
       ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("setLockstep refreshes Cargo.lock workspace package versions and checkLockstep catches Cargo.lock drift", () => {
+    const dir = copyPackageManifests();
+    try {
+      const updated = setLockstep(dir, "0.2.0");
+      expect(updated).toContain("Cargo.lock");
+      expect(checkLockstep(dir)).toEqual([]);
+
+      const lockPath = join(dir, "Cargo.lock");
+      const lock = readFileSync(lockPath, "utf8");
+      expect(lock).toContain('name = "gh-wait-domain"\nversion = "0.2.0"');
+
+      // Mutate one workspace entry in Cargo.lock and confirm checkLockstep flags it.
+      writeFileSync(
+        lockPath,
+        lock.replace(
+          'name = "gh-wait-domain"\nversion = "0.2.0"',
+          'name = "gh-wait-domain"\nversion = "0.1.0"',
+        ),
+        "utf8",
+      );
+      const problems = checkLockstep(dir);
+      expect(problems.some((p) => p.path === "Cargo.lock")).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

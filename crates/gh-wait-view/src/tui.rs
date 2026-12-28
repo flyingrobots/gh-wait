@@ -331,8 +331,14 @@ pub fn render(frame: &mut Frame<'_>, model: &ViewModel) {
         ));
 
         let max_dag_lines = compute_dag_budget(height, model.depth);
-        let dag_lines = render_dag_lines(slice_data, &model.layers, &model.selected, width);
-        lines.extend(dag_lines.into_iter().take(max_dag_lines));
+        let dag_lines = render_dag_viewport(
+            slice_data,
+            &model.layers,
+            &model.selected,
+            width,
+            max_dag_lines,
+        );
+        lines.extend(dag_lines);
 
         let selected_title = sanitize_title(graph, &model.selected);
         lines.push(Line::raw(clip_to_width(&selected_title, width)));
@@ -449,13 +455,17 @@ fn compute_layers(slice_data: &GraphSlice) -> Vec<Vec<usize>> {
     layers
 }
 
-fn render_dag_lines(
+fn render_dag_viewport(
     slice_data: &GraphSlice,
     layers: &[Vec<usize>],
     selected: &str,
     width: usize,
+    max_lines: usize,
 ) -> Vec<Line<'static>> {
     let mut out = Vec::new();
+    let mut selected_rows: Option<(usize, usize)> = None;
+    let mut selected_cols: Option<(usize, usize)> = None;
+
     for (layer_idx, layer) in layers.iter().enumerate() {
         if layer.is_empty() {
             continue;
@@ -471,6 +481,8 @@ fn render_dag_lines(
         let mut top_spans = Vec::new();
         let mut mid_spans = Vec::new();
         let mut bot_spans = Vec::new();
+        let row_start = out.len();
+        let mut col_cursor = 0_usize;
 
         for (col, &node_idx) in layer.iter().enumerate() {
             let Some(node) = slice_data.nodes.get(node_idx) else {
@@ -481,14 +493,21 @@ fn render_dag_lines(
                 top_spans.push(Span::raw(spacer.clone()));
                 mid_spans.push(Span::raw(spacer.clone()));
                 bot_spans.push(Span::raw(spacer));
+                col_cursor = col_cursor.saturating_add(gap);
             }
-            let style = node_style(node, node.id == selected);
+            let is_selected = node.id == selected;
+            if is_selected {
+                selected_rows = Some((row_start, row_start.saturating_add(3)));
+                selected_cols = Some((col_cursor, col_cursor.saturating_add(per_box)));
+            }
+            let style = node_style(node, is_selected);
             let inner = per_box.saturating_sub(2);
             let bar = "\u{2500}".repeat(inner);
             let content = center_text(&node_caption(node), inner);
             top_spans.push(Span::styled(format!("\u{256d}{bar}\u{256e}"), style));
             mid_spans.push(Span::styled(format!("\u{2502}{content}\u{2502}"), style));
             bot_spans.push(Span::styled(format!("\u{2570}{bar}\u{256f}"), style));
+            col_cursor = col_cursor.saturating_add(per_box);
         }
 
         out.push(Line::from(top_spans));
@@ -502,7 +521,71 @@ fn render_dag_lines(
             out.push(Line::raw(format!("{pad}\u{25bc}")));
         }
     }
-    out
+
+    let row_offset = compute_window_start(out.len(), max_lines, selected_rows);
+    let col_offset = selected_cols.map_or(0, |(start, end)| {
+        if end <= width {
+            0
+        } else {
+            end.saturating_sub(width).min(start)
+        }
+    });
+
+    out.into_iter()
+        .skip(row_offset)
+        .take(max_lines)
+        .map(|line| slice_line_horizontal(line, col_offset, width))
+        .collect()
+}
+
+fn compute_window_start(total: usize, viewport: usize, target: Option<(usize, usize)>) -> usize {
+    if total <= viewport || viewport == 0 {
+        return 0;
+    }
+    let Some((start, end)) = target else {
+        return 0;
+    };
+    if end <= viewport {
+        return 0;
+    }
+    let max_start = total.saturating_sub(viewport);
+    let target_len = end.saturating_sub(start);
+    let centered = if viewport > target_len {
+        start.saturating_sub((viewport - target_len) / 2)
+    } else {
+        start
+    };
+    centered.min(max_start)
+}
+
+fn slice_line_horizontal(line: Line<'static>, start_col: usize, width: usize) -> Line<'static> {
+    if start_col == 0 {
+        return line;
+    }
+    let end_col = start_col.saturating_add(width);
+    let mut col = 0_usize;
+    let mut clipped_spans = Vec::new();
+
+    for span in line.spans {
+        let mut piece = String::new();
+        for ch in span.content.chars() {
+            if col >= start_col && col < end_col {
+                piece.push(ch);
+            }
+            col = col.saturating_add(1);
+            if col >= end_col {
+                break;
+            }
+        }
+        if !piece.is_empty() {
+            clipped_spans.push(Span::styled(piece, span.style));
+        }
+        if col >= end_col {
+            break;
+        }
+    }
+
+    Line::from(clipped_spans)
 }
 
 fn node_caption(node: &SliceNode) -> String {

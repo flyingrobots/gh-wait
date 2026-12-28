@@ -29,7 +29,7 @@ If a job name appears more than once in any one run, the waiter keeps every entr
 
 ### Expect named checks
 
-Right after a push, GitHub can report a fast app check before the CI workflows register their own. When `--expect` is omitted and the reported set contains only `SKIPPED` or `NEUTRAL` checks, the waiter keeps listening for a bounded 30-second registration grace window (capped by `--timeout`) before concluding `no_success`, so late GitHub Actions workflows can register without exiting prematurely. A fast check that already returned `SUCCESS` still ends the wait immediately as `passed`, so `--expect` remains necessary whenever a fast passing check can beat slower required workflows.
+Right after a push, GitHub can report a fast app check before the CI workflows register their own. In the native Rust `gh-wait` binary, when `--expect` is omitted and the reported set contains only `SKIPPED` or `NEUTRAL` checks, the waiter keeps listening for a bounded 30-second registration grace window (capped by `--timeout`) before concluding `no_success`, so late GitHub Actions workflows can register without exiting prematurely. A fast check that already returned `SUCCESS` still ends the wait immediately as `passed`, so `--expect` remains necessary whenever a fast passing check can beat slower required workflows.
 
 Name the checks the revision must report with `--expect`, once per check, as Listing 2 shows. The wait stays open until every named check has reported and the whole set has finished, and once every expected check has reported with only `SKIPPED` or `NEUTRAL` conclusions the waiter returns `no_success` immediately without waiting for the registration grace window. A named check that has not reported counts toward `pending`. Names match GitHub's check-run name or status context exactly, including case.
 
@@ -111,7 +111,7 @@ Supply each wait option once, except `--expect`. The writer retains up to 100 ru
 
 An attached listener reads GitHub on attachment and relevant events. A local watchdog checks the wall clock every second. A gap of at least five seconds or a `SIGCONT` process signal prompts an immediate read if time remains. A gap alone cannot identify the cause.
 
-If the read fails or work remains pending, the waiter reconnects and reads again on attachment. Sleep counts toward the original deadline. At timeout, disconnection, or an unavailable event stream termination, a final reconciliation read can take up to 30 additional seconds so completed checks still resolve accurately. A result found then describes the state at observation time. It cannot establish whether the condition was met before the deadline.
+If the read fails or work remains pending, the waiter reconnects and reads again on attachment. Sleep counts toward the original deadline. At timeout, disconnection, or (in the native Rust `gh-wait` binary) an unavailable event stream termination, a final reconciliation read can take up to 30 additional seconds so completed checks still resolve accurately. A result found then describes the state at observation time. It cannot establish whether the condition was met before the deadline.
 
 ## Result records
 

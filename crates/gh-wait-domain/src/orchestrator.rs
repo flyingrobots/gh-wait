@@ -162,9 +162,11 @@ where
 
     if interrupted || signals.is_interrupted() {
         result = Outcome::Interrupted;
-    } else if matches!(result, Outcome::Timeout | Outcome::Disconnected) {
+    } else if result == Outcome::Timeout {
         result = final_pr_read(target, port, signals, &mut last, result, false).await;
-    } else if result == Outcome::Unavailable && stream_unavailable {
+    } else if result == Outcome::Disconnected
+        || (result == Outcome::Unavailable && stream_unavailable)
+    {
         let defer_no_success = grace_state.is_active_or_armed_at(clock.now());
         result = final_pr_read(target, port, signals, &mut last, result, defer_no_success).await;
     }

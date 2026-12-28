@@ -1378,4 +1378,39 @@ fn issue_33_and_34_stream_unavailable_during_active_grace_keeps_unavailable_exit
         assert_eq!(port.read_count(), 3);
         assert_eq!(sink.errors, Vec::new());
     }
+
+    // (c) Stream disconnects during active grace with neutral-only final read -> preserve Disconnected (exit 9).
+    {
+        let port = InteractivePrPort::new(
+            vec![
+                Ok(pr_snap(&[("CodeRabbit", "NEUTRAL")])),
+                Ok(pr_snap(&[("CodeRabbit", "NEUTRAL")])),
+            ],
+            vec![vec![Ok(Trigger::Attach)]],
+        );
+        let mut sink = RecordingSink::default();
+        let clock = FakeClock::new(1_700_000_000_000);
+        let target = checks_target(120, None);
+
+        let report = {
+            let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &NoopSignal));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+
+            for _ in 0..5 {
+                clock.advance(Duration::from_secs(1));
+                assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+            }
+            port.stream(0).close();
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(report) => report,
+                Poll::Pending => panic!("expected disconnected fallback during active grace"),
+            }
+        };
+
+        assert_eq!(report.outcome, Outcome::Disconnected);
+        assert_eq!(report.exit_code, 9);
+        assert_eq!(port.read_count(), 2);
+        assert_eq!(sink.errors.len(), 1);
+        assert_eq!(sink.errors[0].code, "github.disconnected");
+    }
 }

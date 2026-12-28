@@ -9,17 +9,22 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { fakeTool, repo, sandbox } from "./install_sandbox.ts";
+import { fakeTool, installer, repo, sandbox } from "./install_sandbox.ts";
 
 const sha = "a".repeat(40);
 const url = "https://github.com/flyingrobots/bijou/pull/1238";
 const version = z
-  .object({ version: z.string() })
-  .parse(JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))).version;
+  .object({
+    workspace: z.object({ package: z.object({ version: z.string() }) }),
+  })
+  .parse(Bun.TOML.parse(readFileSync(join(repo, "Cargo.toml"), "utf8")))
+  .workspace.package.version;
 const marker = z.object({
   product: z.literal("gh-wait"),
   kind: z.literal("runtime"),
@@ -264,73 +269,161 @@ it("installs no skill with --skill=none, or when asked without a terminal", () =
   }
 }, 120000);
 
-it("installs dependencies from a checkout with no parley-vous beside it", () => {
+it("builds with cargo --release --locked from a lone checkout without touching it on failure", () => {
   const s = sandbox();
   try {
-    // A lone checkout; a fake bun records what the installer asks of it and
-    // stops the run, so no network or real build is needed.
+    // A lone Rust checkout; a fake cargo records what the installer asks of it
+    // and stops the run, so no real build is needed.
     const lone = join(s.root, "src-tree/gh-wait");
     mkdirSync(lone, { recursive: true });
-    for (const f of ["install.sh", "package.json"])
+    for (const f of ["install.sh", "Cargo.toml", "Cargo.lock"])
       copyFileSync(join(repo, f), join(lone, f));
-    const log = join(s.root, "bun.log");
-    fakeTool(s.fakebin, "bun", [
+    const log = join(s.root, "cargo.log");
+    fakeTool(s.fakebin, "cargo", [
       "#!/bin/sh",
       `printf '%s\\n' "$*" >> '${log}'`,
       "exit 1",
     ]);
-    const r = s.run(["--skill=none"], join(lone, "install.sh"));
+    const r = s.run(["--skill=none"], join(lone, "install.sh"), {
+      CARGO_TARGET_DIR: "",
+    });
     expect(r.err).not.toContain("parley-vous");
-    expect(readFileSync(log, "utf8")).toBe("install --frozen-lockfile\n");
+    const cmd = readFileSync(log, "utf8").trim();
+    expect(cmd).toContain("build");
+    expect(cmd).toContain("--release");
+    expect(cmd).toContain("--locked");
+    expect(cmd).toContain("--bin gh-wait");
+    expect(cmd).toContain("--bin gh-wait-view");
     expect(r.status).not.toBe(0);
     expect(readdirSync(join(s.root, "src-tree"))).toEqual(["gh-wait"]);
+    expect(existsSync(join(lone, "target"))).toBe(false);
     expect(existsSync(s.prefix)).toBe(false);
   } finally {
     s.done();
   }
 }, 120000);
 
+it("refuses to build when cargo is missing from PATH", () => {
+  const s = sandbox();
+  try {
+    const noCargoBin = join(s.root, "no-cargo-bin");
+    mkdirSync(noCargoBin);
+    for (const tool of [
+      "awk",
+      "basename",
+      "bash",
+      "cat",
+      "chmod",
+      "cp",
+      "date",
+      "dirname",
+      "env",
+      "find",
+      "git",
+      "grep",
+      "head",
+      "id",
+      "ln",
+      "ls",
+      "mkdir",
+      "mktemp",
+      "mv",
+      "pwd",
+      "readlink",
+      "rm",
+      "rmdir",
+      "sed",
+      "sh",
+      "sort",
+      "tail",
+      "tr",
+      "uname",
+    ]) {
+      const located = Bun.which(tool);
+      if (located) {
+        symlinkSync(located, join(noCargoBin, tool));
+      }
+    }
+    const r = s.run(["--skill=none"], installer, {
+      PATH: noCargoBin,
+    });
+    expect(r.status).toBe(1);
+    expect(r.err).toContain("Rust/Cargo is required");
+    expect(existsSync(s.prefix)).toBe(false);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("refuses CARGO_TARGET_DIR overlapping --prefix and resolves rustc -vV inside the checkout", () => {
+  const s = sandbox();
+  try {
+    const { tree } = committedCheckout(s);
+    const bad = s.run(["--skill=none"], join(tree, "install.sh"), {
+      CARGO_TARGET_DIR: join(s.prefix, "cache"),
+    });
+    expect(bad.status).toBe(1);
+    expect(bad.err).toContain("CARGO_TARGET_DIR");
+    expect(existsSync(s.prefix)).toBe(false);
+
+    const rustcCwdLog = join(s.root, "rustc-cwd.log");
+    fakeTool(s.fakebin, "rustc", [
+      "#!/bin/bash",
+      `pwd -P > "${rustcCwdLog}"`,
+      'echo "host: x86_64-unknown-linux-gnu"',
+    ]);
+    const ok = s.run(["--skill=none"], join(tree, "install.sh"), {
+      CARGO_TARGET_DIR: join(s.root, "external-target"),
+    });
+    expect(ok.status).toBe(0);
+    expect(readFileSync(rustcCwdLog, "utf8").trim()).toBe(realpathSync(tree));
+  } finally {
+    s.done();
+  }
+}, 120000);
+
 /**
- * A committed checkout with empty programs, and a fake bun that behaves as
- * Bun 1.4.5 does: `build --compile` leaves a temporary executable in the
- * directory it runs from. Each built program only identifies itself.
+ * A committed minimal Rust checkout with a fake cargo that writes build
+ * artifacts into --target-dir and emits stub binaries that identify themselves.
  */
 function committedCheckout(s: ReturnType<typeof sandbox>) {
   const tree = join(s.root, "src-tree/gh-wait");
-  for (const name of ["gh-wait", "gh-wait-view"]) {
-    mkdirSync(join(tree, "packages", name, "src"), { recursive: true });
-    writeFileSync(join(tree, "packages", name, "src/main.ts"), "");
-  }
-  for (const f of ["install.sh", "package.json"])
+  mkdirSync(join(tree, "crates/gh-wait-cli/src"), { recursive: true });
+  writeFileSync(join(tree, "crates/gh-wait-cli/src/main.rs"), "fn main() {}\n");
+  for (const f of ["install.sh", "Cargo.toml", "Cargo.lock"])
     copyFileSync(join(repo, f), join(tree, f));
   cpSync(join(repo, "skills/gh-wait"), join(tree, "skills/gh-wait"), {
     recursive: true,
   });
   const log = join(s.root, "compiled.log");
-  fakeTool(s.fakebin, "bun", [
+  const flagsLog = join(s.root, "rustflags.log");
+  fakeTool(s.fakebin, "cargo", [
     "#!/bin/bash",
     '[[ "$1" == build ]] || exit 0',
-    'compile="" entry="" out=""',
+    'target_dir=""',
+    'target=""',
+    "bins=()",
     "while [[ $# -gt 0 ]]; do",
     '  case "$1" in',
-    "    --compile) compile=1 ;;",
-    '    --outfile) out="$2"; shift ;;',
-    "    build | --*) ;;",
-    '    *) entry="$1" ;;',
+    '    --target-dir) target_dir="$2"; shift ;;',
+    '    --target) target="$2"; shift ;;',
+    '    --bin) bins+=("$2"); shift ;;',
     "  esac",
     "  shift",
     "done",
-    '[[ -f "$entry" ]] || { echo "no entry $entry" >&2; exit 1; }',
-    'name="$(basename "$out")"',
-    'if [[ -n "$compile" ]]; then',
-    '  echo scrap > ".$name-00000000.bun-build"',
+    '[[ -n "$target_dir" ]] || { echo "missing --target-dir" >&2; exit 1; }',
+    `printf '%s\\n' "\${CARGO_ENCODED_RUSTFLAGS:-}" > '${flagsLog}'`,
+    'out_dir="$target_dir/${target:+$target/}release"',
+    'mkdir -p "$out_dir"',
+    'echo scrap > "$target_dir/.build-artifact"',
+    'for name in "${bins[@]}"; do',
     `  echo "$name" >> '${log}'`,
-    "fi",
-    'cat > "$out" <<EOF',
+    '  cat > "$out_dir/$name" <<EOF',
     "#!/bin/sh",
     'echo \'$name "tool":"$name"\'',
     "EOF",
-    'chmod +x "$out"',
+    '  chmod +x "$out_dir/$name"',
+    "done",
   ]);
   const git = (...args: string[]) => {
     const p = Bun.spawnSync(["git", "-C", tree, ...args], {
@@ -353,6 +446,7 @@ function committedCheckout(s: ReturnType<typeof sandbox>) {
     tree,
     status: () => git("status", "--porcelain"),
     compiled: () => readFileSync(log, "utf8").trim().split("\n"),
+    rustflags: () => readFileSync(flagsLog, "utf8").trim(),
     marker: () =>
       marker.parse(
         JSON.parse(readFileSync(join(s.prefix, ".gh-wait-runtime"), "utf8")),
@@ -360,15 +454,19 @@ function committedCheckout(s: ReturnType<typeof sandbox>) {
   };
 }
 
-it("leaves a clean checkout clean when Bun leaves build files behind", () => {
+it("leaves a clean checkout clean when Cargo writes build artifacts to the stage target dir", () => {
   const s = sandbox();
   try {
     const c = committedCheckout(s);
-    const r = s.run(["--skill=none"], join(c.tree, "install.sh"));
+    const r = s.run(["--skill=none"], join(c.tree, "install.sh"), {
+      CARGO_TARGET_DIR: "",
+    });
     expect(r.err).toBe("");
     expect(r.status).toBe(0);
     expect(c.compiled()).toEqual(["gh-wait", "gh-wait-view"]);
+    expect(c.rustflags()).toContain(`--remap-path-prefix=${c.tree}=/gh-wait`);
     expect(c.status()).toBe("");
+    expect(existsSync(join(c.tree, "target"))).toBe(false);
     expect(readdirSync(s.prefix).sort()).toEqual([
       ".gh-wait-runtime",
       "bin",
@@ -379,11 +477,13 @@ it("leaves a clean checkout clean when Bun leaves build files behind", () => {
   }
 }, 120000);
 
-it("records a clean checkout as clean when Bun leaves build files behind", () => {
+it("records a clean checkout as clean when building into the stage target dir", () => {
   const s = sandbox();
   try {
     const c = committedCheckout(s);
-    const r = s.run(["--skill=none"], join(c.tree, "install.sh"));
+    const r = s.run(["--skill=none"], join(c.tree, "install.sh"), {
+      CARGO_TARGET_DIR: "",
+    });
     expect(r.status).toBe(0);
     expect(c.marker().dirty).toBe(false);
   } finally {
@@ -395,8 +495,13 @@ it("records a checkout with uncommitted changes as dirty", () => {
   const s = sandbox();
   try {
     const c = committedCheckout(s);
-    writeFileSync(join(c.tree, "packages/gh-wait/src/main.ts"), "// edited\n");
-    const r = s.run(["--skill=none"], join(c.tree, "install.sh"));
+    writeFileSync(
+      join(c.tree, "crates/gh-wait-cli/src/main.rs"),
+      "fn main() { /* edited */ }\n",
+    );
+    const r = s.run(["--skill=none"], join(c.tree, "install.sh"), {
+      CARGO_TARGET_DIR: "",
+    });
     expect(r.status).toBe(0);
     expect(c.marker().dirty).toBe(true);
   } finally {
@@ -404,19 +509,23 @@ it("records a checkout with uncommitted changes as dirty", () => {
   }
 }, 120000);
 
-it("checks every destination before cloning or installing dependencies in a source checkout", () => {
+it("checks every destination before invoking cargo in a source checkout", () => {
   const s = sandbox();
   try {
-    // A checkout with no sibling parley-vous and no node_modules: any write to
-    // a source checkout would show up as a clone prompt or a node_modules dir.
     const tree = join(s.root, "src-tree");
     const lone = join(tree, "gh-wait");
     mkdirSync(join(lone, "skills"), { recursive: true });
-    for (const f of ["install.sh", "package.json"])
+    for (const f of ["install.sh", "Cargo.toml", "Cargo.lock"])
       copyFileSync(join(repo, f), join(lone, f));
     cpSync(join(repo, "skills/gh-wait"), join(lone, "skills/gh-wait"), {
       recursive: true,
     });
+    const cargoLog = join(s.root, "cargo-called.log");
+    fakeTool(s.fakebin, "cargo", [
+      "#!/bin/sh",
+      `echo called >> '${cargoLog}'`,
+      "exit 1",
+    ]);
     const script = join(lone, "install.sh");
     const claude = join(s.home, ".claude/skills");
     mkdirSync(join(claude, "gh-wait"), { recursive: true });
@@ -434,8 +543,9 @@ it("checks every destination before cloning or installing dependencies in a sour
       expect(r.err).toContain(reason);
       expect(r.err).not.toContain("parley-vous");
     }
+    expect(existsSync(cargoLog)).toBe(false);
     expect(readdirSync(tree)).toEqual(["gh-wait"]);
-    expect(existsSync(join(lone, "node_modules"))).toBe(false);
+    expect(existsSync(join(lone, "target"))).toBe(false);
     expect(existsSync(s.prefix)).toBe(false);
     expect(readFileSync(join(s.bin, "gh-wait"), "utf8")).toBe("mine\n");
   } finally {
@@ -566,3 +676,27 @@ it("rejects an unknown option and an unknown skill mode", () => {
     s.done();
   }
 });
+
+it("installs cleanly when CARGO_BUILD_TARGET is configured for the host target", () => {
+  const s = sandbox();
+  try {
+    const rustcOut = Bun.spawnSync(["rustc", "-vV"], {
+      stdin: "ignore",
+    }).stdout.toString();
+    const hostLine = rustcOut
+      .split("\n")
+      .find((line) => line.startsWith("host: "));
+    const hostTriple = hostLine?.slice("host: ".length).trim();
+    expect(hostTriple).toBeTruthy();
+
+    const r = s.run(["--skill=none"], undefined, {
+      CARGO_TARGET_DIR: join(s.root, "fresh-target"),
+      CARGO_BUILD_TARGET: hostTriple!,
+    });
+    expect(r.status).toBe(0);
+    expect(existsSync(join(s.bin, "gh-wait"))).toBe(true);
+    expect(existsSync(join(s.bin, "gh-wait-view"))).toBe(true);
+  } finally {
+    s.done();
+  }
+}, 120000);

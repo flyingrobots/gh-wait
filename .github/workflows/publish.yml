@@ -7,23 +7,340 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Build and verify tarballs without publishing to npm"
+        description: "Verify crates, npm tarballs, JSR packages, and release binaries without publishing"
         type: boolean
         default: true
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Build in Wesley Docker image and publish to npm
+  verify-version:
+    name: Verify lock-step versions and release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
+    steps:
+      - name: Check out gh-wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
+
+      - name: Verify lock-step version across Cargo.toml, package.json, and jsr.json
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          RELEASE_REF: ${{ github.ref }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          bun run versions:check
+          if [[ "${RELEASE_REF}" == refs/tags/v* ]]; then
+            bun run scripts/versions.ts --check-tag "${RELEASE_TAG}"
+          fi
+          version="$(bun -e 'const p = await Bun.file("package.json").json(); console.log(p.version);')"
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            if [[ "${INPUT_DRY_RUN}" == "false" ]]; then
+              if [[ "${RELEASE_REF}" != refs/tags/v* ]]; then
+                echo "error: live workflow_dispatch (dry_run=false) requires a release tag (refs/tags/v*); got ${RELEASE_REF}" >&2
+                exit 1
+              fi
+              dry_run="false"
+            else
+              dry_run="true"
+            fi
+          elif [[ "${RELEASE_REF}" == refs/tags/v* ]]; then
+            dry_run="false"
+          else
+            echo "error: live publication requires a release tag (refs/tags/v*); got ${RELEASE_REF}" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "${version}" >> "${GITHUB_OUTPUT}"
+          printf 'dry_run=%s\n' "${dry_run}" >> "${GITHUB_OUTPUT}"
+
+  build-binaries:
+    name: Build release binaries (${{ matrix.label }})
+    needs: [verify-version]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - label: macos-arm64
+            os: macos-14
+            target: aarch64-apple-darwin
+          - label: macos-x86_64
+            os: macos-14
+            target: x86_64-apple-darwin
+    steps:
+      - name: Check out gh-wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain and target
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install
+          rustup target add "${BUILD_TARGET}"
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build standalone Rust release binaries
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          repo_dir="$(pwd -P)"
+          CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${repo_dir}=/gh-wait" \
+          CARGO_PROFILE_RELEASE_STRIP="symbols" \
+            cargo build \
+              --release \
+              --locked \
+              --target "${BUILD_TARGET}" \
+              --bin gh-wait \
+              --bin gh-wait-view
+
+      - name: Package release archive and SHA-256 checksum
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+          BUILD_TARGET: ${{ matrix.target }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          archive_root="gh-wait-v${VERSION}-${LABEL}"
+          mkdir -p "release-artifacts/${archive_root}"
+          cp "target/${BUILD_TARGET}/release/gh-wait" "release-artifacts/${archive_root}/gh-wait"
+          cp "target/${BUILD_TARGET}/release/gh-wait-view" "release-artifacts/${archive_root}/gh-wait-view"
+          cp LICENSE README.md "release-artifacts/${archive_root}/"
+          chmod 755 "release-artifacts/${archive_root}/gh-wait" "release-artifacts/${archive_root}/gh-wait-view"
+          tar -C release-artifacts -czf "release-artifacts/${archive_root}.tar.gz" "${archive_root}"
+          rm -rf "release-artifacts/${archive_root}"
+          (
+            cd release-artifacts
+            if command -v shasum >/dev/null 2>&1; then
+              shasum -a 256 "${archive_root}.tar.gz" > "${archive_root}.tar.gz.sha256"
+            else
+              sha256sum "${archive_root}.tar.gz" > "${archive_root}.tar.gz.sha256"
+            fi
+          )
+          ls -la release-artifacts
+
+      - name: Upload release archive artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ matrix.label }}
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  verify-crates:
+    name: Dry-run Rust crate packaging and publish check
+    needs: [verify-version, build-binaries]
+    if: needs.verify-version.outputs.dry_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Check out gh-wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Verify workspace packaging and dry-run publish
+        run: |
+          cargo package --workspace --locked
+          cargo publish --dry-run --workspace --locked
+
+  verify-npm:
+    name: Dry-run npm tarballs inside Wesley Docker image
+    needs: [verify-version, build-binaries]
+    if: needs.verify-version.outputs.dry_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out gh-wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node 22 for tarball inspection
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Build and inspect npm tarballs inside Wesley Docker image
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: |
+          wesley=$(node -p "require('./package.json').config.wesley")
+          wesley_pv=$(node -p "require('./package.json').config.wesleyParleyVous")
+          wesley_cli=$(node -p "require('./package.json').config.wesleyCliRev")
+          docker build -f Dockerfile.npm \
+            --build-arg "WESLEY=${wesley}" \
+            --build-arg "WESLEY_PARLEY_VOUS=${wesley_pv}" \
+            --build-arg "WESLEY_CLI_REV=${wesley_cli}" \
+            --target tarballs \
+            --output type=local,dest=dist-tarballs \
+            .
+          ls -la dist-tarballs
+          version="${VERSION}"
+          for pkg in \
+            "flyingrobots-gh-wait-schema-${version}.tgz" \
+            "flyingrobots-gh-wait-${version}.tgz" \
+            "flyingrobots-gh-wait-view-${version}.tgz"; do
+            echo "dry-run: verified dist-tarballs/${pkg}"
+            tar -tzf "dist-tarballs/${pkg}"
+          done
+
+  verify-jsr:
+    name: Dry-run TypeScript JSR packages
+    needs: [verify-version, build-binaries]
+    if: needs.verify-version.outputs.dry_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out gh-wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
+
+      - name: Install Node 22 for JSR CLI
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Dry-run JSR publish in lock-step dependency order
+        run: |
+          jsr_bin="${PWD}/node_modules/.bin/jsr"
+          for dir in \
+            packages/gh-wait-schema \
+            packages/gh-wait \
+            packages/gh-wait-view; do
+            (cd "${dir}" && "${jsr_bin}" publish --dry-run)
+          done
+
+  verify-release:
+    name: Verify GitHub Release archive checksums (dry-run)
+    needs: [verify-version, build-binaries, verify-crates, verify-npm, verify-jsr]
+    if: needs.verify-version.outputs.dry_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Download release binary artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Verify SHA-256 checksums
+        run: |
+          (
+            cd release-artifacts
+            cat ./*.sha256 > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          echo "dry-run: verified release archives and SHA256SUMS.txt"
+          cat release-artifacts/SHA256SUMS.txt
+
+  publish-crates:
+    name: Publish Rust crates to crates.io
+    needs: [verify-version, build-binaries]
+    if: >-
+      needs.verify-version.outputs.dry_run == 'false' &&
+      github.ref_type == 'tag' &&
+      startsWith(github.ref, 'refs/tags/v')
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Check out gh-wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Verify workspace packaging
+        run: cargo package --workspace --locked
+
+      - name: Publish crates in lock-step dependency order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          for crate in \
+            gh-wait-schema \
+            gh-wait-domain \
+            gh-wait-adapters \
+            gh-wait \
+            gh-wait-view; do
+            cargo publish --locked -p "${crate}"
+          done
+
+  publish-npm:
+    name: Build in Wesley Docker image and publish to npm
+    needs: [verify-version, build-binaries]
+    if: >-
+      needs.verify-version.outputs.dry_run == 'false' &&
+      github.ref_type == 'tag' &&
+      startsWith(github.ref, 'refs/tags/v')
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Check out gh-wait
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,12 +352,6 @@ jobs:
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
-
-      - name: Verify tag matches lock-step version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          version=$(node -p "require('./package.json').version")
-          test "${GITHUB_REF_NAME}" = "v${version}"
 
       - name: Build and verify npm tarballs inside Wesley Docker image
         run: |
@@ -58,18 +369,92 @@ jobs:
 
       - name: Publish tarballs in lock-step dependency order
         env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          version=$(node -p "require('./package.json').version")
-          DRY_RUN="${{ inputs.dry_run == true && 'true' || 'false' }}"
+          version="${VERSION}"
           for pkg in \
             "flyingrobots-gh-wait-schema-${version}.tgz" \
             "flyingrobots-gh-wait-${version}.tgz" \
             "flyingrobots-gh-wait-view-${version}.tgz"; do
-            if [ "$DRY_RUN" = "true" ]; then
-              echo "dry-run: verified dist-tarballs/${pkg}"
-              tar -tzf "dist-tarballs/${pkg}"
-            else
-              npm publish "dist-tarballs/${pkg}" --provenance --access public
-            fi
+            npm publish "dist-tarballs/${pkg}" --provenance --access public
           done
+
+  publish-jsr:
+    name: Publish TypeScript packages to JSR
+    needs: [verify-version, build-binaries]
+    if: >-
+      needs.verify-version.outputs.dry_run == 'false' &&
+      github.ref_type == 'tag' &&
+      startsWith(github.ref, 'refs/tags/v')
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out gh-wait
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
+
+      - name: Install Node 22 for JSR CLI
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Publish JSR packages in lock-step dependency order
+        run: |
+          jsr_bin="${PWD}/node_modules/.bin/jsr"
+          for dir in \
+            packages/gh-wait-schema \
+            packages/gh-wait \
+            packages/gh-wait-view; do
+            (cd "${dir}" && "${jsr_bin}" publish)
+          done
+
+  publish-release:
+    name: Publish GitHub Release binaries
+    needs: [verify-version, build-binaries, publish-crates, publish-npm, publish-jsr]
+    if: >-
+      needs.verify-version.outputs.dry_run == 'false' &&
+      github.ref_type == 'tag' &&
+      startsWith(github.ref, 'refs/tags/v')
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download release binary artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Verify checksums and publish GitHub Release
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (
+            cd release-artifacts
+            cat ./*.sha256 > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          gh release create "${RELEASE_TAG}" \
+            --repo "${{ github.repository }}" \
+            release-artifacts/*.tar.gz \
+            release-artifacts/SHA256SUMS.txt \
+            --title "gh-wait ${RELEASE_TAG}" \
+            --generate-notes

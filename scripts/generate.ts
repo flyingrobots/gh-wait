@@ -29,6 +29,7 @@ export const SDL = "spec/gh-wait.graphql";
 export const CLI_SDL = "spec/gh-wait-cli.graphql";
 export const DOCKERFILE = "spec/generate/Dockerfile";
 export const SCHEMAS_DIR = "packages/gh-wait-schema/schemas";
+export const RUST_SCHEMAS_DIR = "crates/gh-wait-schema/schemas";
 export const MESSAGES_TS = "packages/gh-wait-schema/src/generated/messages.ts";
 export const CLI_DIR = "packages/gh-wait-schema/src/generated/cli";
 export const RUST_DIR = "crates/gh-wait-schema/src/generated";
@@ -316,6 +317,28 @@ function checkDirectoryTree(
   return problems;
 }
 
+function mirrorSchemaMap(
+  recorded: Record<string, string>,
+): Record<string, string> {
+  const mirrored: Record<string, string> = {};
+  for (const [relPath, digest] of Object.entries(recorded)) {
+    const name = relPath.slice(SCHEMAS_DIR.length + 1);
+    mirrored[`${RUST_SCHEMAS_DIR}/${name}`] = digest;
+  }
+  return mirrored;
+}
+
+function mirrorSchemaBytes(
+  schemas: Record<string, Buffer>,
+): Record<string, Buffer> {
+  const mirrored: Record<string, Buffer> = {};
+  for (const [relPath, bytes] of Object.entries(schemas)) {
+    const name = relPath.slice(SCHEMAS_DIR.length + 1);
+    mirrored[`${RUST_SCHEMAS_DIR}/${name}`] = bytes;
+  }
+  return mirrored;
+}
+
 export function checkFresh(root: string): Problem[] {
   const problems: Problem[] = [];
   const rawManifest = readBytes(root, MANIFEST);
@@ -407,6 +430,16 @@ export function checkFresh(root: string): Problem[] {
       manifest.schemas,
       (name) => name.endsWith(".schema.json"),
       "schema",
+    ),
+  );
+
+  problems.push(
+    ...checkDirectoryFiles(
+      root,
+      RUST_SCHEMAS_DIR,
+      mirrorSchemaMap(manifest.schemas),
+      (name) => name.endsWith(".schema.json"),
+      "rust_schema",
     ),
   );
 
@@ -576,6 +609,12 @@ export function compareGenerated(
       (n: string) => n.endsWith(".schema.json"),
       "schema",
     ],
+    [
+      RUST_SCHEMAS_DIR,
+      mirrorSchemaBytes(output.schemas),
+      (n: string) => n.endsWith(".schema.json"),
+      "rust_schema",
+    ],
     [CLI_DIR, output.cli, () => true, "cli"],
   ] as const) {
     const present = new Set(filesIn(join(root, dirRel), dirRel, pred));
@@ -650,8 +689,10 @@ export function writeGenerated(
 ): Manifest {
   const manifest = buildManifest(output);
 
+  const rustSchemas = mirrorSchemaBytes(output.schemas);
   const destinationDirs = [
     SCHEMAS_DIR,
+    RUST_SCHEMAS_DIR,
     CLI_DIR,
     RUST_DIR,
     dirname(MESSAGES_TS),
@@ -662,6 +703,7 @@ export function writeGenerated(
   }
   const destinationFiles = [
     ...Object.keys(output.schemas),
+    ...Object.keys(rustSchemas),
     ...Object.keys(output.cli),
     ...Object.keys(output.rust),
     MESSAGES_TS,
@@ -672,6 +714,7 @@ export function writeGenerated(
   }
 
   mkdirSync(join(root, SCHEMAS_DIR), { recursive: true });
+  mkdirSync(join(root, RUST_SCHEMAS_DIR), { recursive: true });
   mkdirSync(join(root, CLI_DIR), { recursive: true });
   mkdirSync(join(root, RUST_DIR), { recursive: true });
   mkdirSync(dirname(join(root, MESSAGES_TS)), { recursive: true });
@@ -680,6 +723,13 @@ export function writeGenerated(
     n.endsWith(".schema.json"),
   )) {
     if (!(existing in output.schemas)) unlinkSync(join(root, existing));
+  }
+  for (const existing of filesIn(
+    join(root, RUST_SCHEMAS_DIR),
+    RUST_SCHEMAS_DIR,
+    (n) => n.endsWith(".schema.json"),
+  )) {
+    if (!(existing in rustSchemas)) unlinkSync(join(root, existing));
   }
   for (const existing of filesIn(join(root, CLI_DIR), CLI_DIR, () => true)) {
     if (!(existing in output.cli)) unlinkSync(join(root, existing));
@@ -693,6 +743,10 @@ export function writeGenerated(
   }
 
   for (const [relPath, bytes] of Object.entries(output.schemas)) {
+    assertNoSymlinkPath(root, relPath);
+    writeFileSync(join(root, relPath), bytes);
+  }
+  for (const [relPath, bytes] of Object.entries(rustSchemas)) {
     assertNoSymlinkPath(root, relPath);
     writeFileSync(join(root, relPath), bytes);
   }
@@ -767,6 +821,7 @@ function main(argv: string[]): number {
   const manifest = writeGenerated(root, output);
   const files = [
     ...Object.keys(manifest.schemas),
+    ...Object.keys(mirrorSchemaMap(manifest.schemas)),
     MESSAGES_TS,
     ...Object.keys(manifest.cli),
     ...Object.keys(manifest.rust),

@@ -20,6 +20,7 @@ import {
   MESSAGES_TS,
   readConfig,
   RUST_DIR,
+  RUST_SCHEMAS_DIR,
   SCHEMAS_DIR,
   SDL,
   writeGenerated,
@@ -42,6 +43,7 @@ function copyFixtureTree(): string {
     MANIFEST,
     MESSAGES_TS,
     `${SCHEMAS_DIR}/gh-wait.snapshot.schema.json`,
+    `${RUST_SCHEMAS_DIR}/gh-wait.snapshot.schema.json`,
     `${CLI_DIR}/cli.parser.ts`,
     `${CLI_DIR}/cli.provenance.json`,
     `${CLI_DIR}/cli.schemas.ts`,
@@ -180,6 +182,42 @@ describe("schema generation toolchain", () => {
         },
         expectedCode: "rust.symlink",
       },
+      {
+        name: "1-byte mutation in mirrored Rust JSON Schema",
+        mutate: (dir) =>
+          flipFirstByte(
+            join(dir, RUST_SCHEMAS_DIR, "gh-wait.snapshot.schema.json"),
+          ),
+        expectedCode: "rust_schema.stale",
+      },
+      {
+        name: "missing mirrored Rust JSON Schema",
+        mutate: (dir) =>
+          rmSync(join(dir, RUST_SCHEMAS_DIR, "gh-wait.snapshot.schema.json")),
+        expectedCode: "rust_schema.missing",
+      },
+      {
+        name: "unrecorded file in mirrored Rust JSON Schema dir",
+        mutate: (dir) =>
+          writeFileSync(
+            join(dir, RUST_SCHEMAS_DIR, "rogue.schema.json"),
+            "{}\n",
+          ),
+        expectedCode: "rust_schema.unrecorded",
+      },
+      {
+        name: "symlinked mirrored Rust JSON Schema",
+        mutate: (dir) => {
+          const target = join(
+            dir,
+            RUST_SCHEMAS_DIR,
+            "gh-wait.snapshot.schema.json",
+          );
+          if (existsSync(target)) rmSync(target);
+          symlinkSync(join(dir, SDL), target);
+        },
+        expectedCode: "rust_schema.symlink",
+      },
     ];
 
     for (const c of cases) {
@@ -313,15 +351,20 @@ describe("schema generation toolchain", () => {
     }
   });
 
-  test("Dockerfile.npm copies crates/gh-wait-schema/src/generated before offline generate:check", () => {
+  test("Dockerfile.npm copies crates/gh-wait-schema/schemas and src/generated before offline generate:check", () => {
     const dockerfileNpm = readFileSync(join(ROOT, "Dockerfile.npm"), "utf8");
+    const copySchemasIdx = dockerfileNpm.indexOf(
+      "COPY crates/gh-wait-schema/schemas ./crates/gh-wait-schema/schemas",
+    );
     const copyIdx = dockerfileNpm.indexOf(
       "COPY crates/gh-wait-schema/src/generated ./crates/gh-wait-schema/src/generated",
     );
     const checkIdx = dockerfileNpm.indexOf(
       "bun run generate:check -- --offline",
     );
+    expect(copySchemasIdx).toBeGreaterThan(-1);
     expect(copyIdx).toBeGreaterThan(-1);
+    expect(checkIdx).toBeGreaterThan(copySchemasIdx);
     expect(checkIdx).toBeGreaterThan(copyIdx);
   });
 });

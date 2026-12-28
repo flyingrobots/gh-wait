@@ -8,11 +8,11 @@ visibility: public
 
 # Install, upgrade and uninstall gh-wait
 
-`install.sh` builds `gh-wait` and `gh-wait-view` as standalone executables with `bun build --compile` and installs them into a runtime directory of their own. The installed binaries never refer back to the source checkout: you can delete, move or switch branches in the checkout and the installed commands keep working.
+`install.sh` builds `gh-wait` and `gh-wait-view` as standalone native Rust executables with `cargo build --release --locked` and installs them into a runtime directory of their own. The installed binaries never refer back to the source checkout: you can delete, move or switch branches in the checkout and the installed commands keep working.
 
 ## Install
 
-You need Git, [Bun](https://bun.sh), macOS or Linux, and network access to GitHub and the npm registry for the first `bun install`. The [Parley-vous](https://github.com/flyingrobots/parley-vous) writer is pinned in `package.json` and `bun.lock` to one commit of its repository, so no other checkout is needed.
+You need Git, [Rust and Cargo](https://rustup.rs) (`>=1.100`, pinned by `rust-toolchain.toml`), macOS or Linux, and network access to `crates.io` on the first build when dependencies are not yet cached. No Node, Bun or Docker installation is required.
 
 ```sh
 git clone https://github.com/flyingrobots/gh-wait.git
@@ -20,27 +20,24 @@ cd gh-wait
 ./install.sh
 ```
 
-_Listing 1. Install from a single checkout._
+_Listing 1. Install standalone binaries and the optional agent skill from a single checkout._
 
-### The Parley-vous pin
+If you only need the binaries and not the `~/.gh-wait` runtime layout or agent skill installer, you can install the published crates directly with Cargo:
 
-Parley-vous is not published to npm, and the writer lives in the `packages/parley-vous` folder of its repository, whose root is a private workspace. Bun cannot install a subfolder of a git repository, so gh-wait depends on the whole repository at one commit (`"parley-vous": "github:flyingrobots/parley-vous#<full SHA>"` in `package.json`), and `tsconfig.json` maps `parley-vous/write` to `packages/parley-vous/src/write/index.ts` inside it. Bun records the commit and the archive's integrity hash in `bun.lock`. The hash guarantees exact bytes when Bun downloads the archive; Bun does not re-check a copy already in its cache or in `node_modules`, so before an install meant to verify the pin, remove the installed copy (`rm -rf node_modules/parley-vous`) and clear a cache you do not trust (for example with `bun pm cache rm`), then run `bun install --frozen-lockfile`. The pin test checks how `parley-vous/write` resolves, not the installed file contents. Because Bun installs none of that package's own dependencies, gh-wait declares them itself with the same version specs.
+```sh
+cargo install gh-wait gh-wait-view
+```
 
-To move to a newer Parley-vous commit:
-
-1. Replace the SHA in the `parley-vous` entry of `package.json` with the new full commit SHA.
-2. Copy the `dependencies` of `packages/parley-vous/package.json` at that commit into gh-wait's `dependencies`, with the same specs.
-3. Run `bun install` to update `bun.lock`, then `bun test` and `bun run check`. `tests/dependency_pin.test.ts` fails if the pin is not a full SHA, if `bun.lock` disagrees with `package.json`, if `parley-vous/write` does not resolve into the pinned package, or if a dependency of the pinned package is missing or has a different spec. It cannot tell a dependency the pinned package dropped from one gh-wait needs for itself, so when a bump removes a dependency from `packages/parley-vous/package.json`, remove it from gh-wait too unless gh-wait imports it directly.
+_Listing 2. Install directly from crates.io (once published)._
 
 ## What it writes, in order
 
 The installer checks every destination before it writes anything anywhere. Only when all of the [safety checks](#safety-checks) pass, including the skill questions and the skill conflict check, does it begin writing, in this order:
 
-1. **Source checkout.** It runs `bun install --frozen-lockfile` in the gh-wait checkout, which downloads the pinned Parley-vous commit and the npm dependencies if they are not installed yet. This writes `node_modules` in the checkout. Source-checkout dependency installation may populate Bun's package cache.
-2. **Staging.** It compiles both binaries in a `.gh-wait-stage.*` directory beside the prefix, so Bun's temporary build files never land in the checkout, then runs each one's `--help` from a scratch directory inside it, and stops if either does not identify itself. A failed install removes the staging directory. It then creates the bin directory if it does not exist.
-3. **Runtime.** It writes the runtime marker and swaps the staged directory into the prefix. See [recovery](#recovery-from-a-failed-swap).
-4. **Links.** It links each binary from the bin directory, first moving any entry you allowed with `--replace-bin` aside as `NAME.backup-TIMESTAMP.XXXXXX`. Only after both links succeed is the previous runtime deleted.
-5. **Skill.** It installs the agent skill as you chose. A skill copy is staged in a `.gh-wait-skill.*` directory inside the skills directory, which is removed if the copy fails; an upgrade also parks the old copy briefly in a `.gh-wait-skill-old.*` directory there.
+1. **Staging and build.** It runs `cargo build --release --locked` against the checkout read-only, writing build artifacts into `.gh-wait-stage.*/.build` beside the prefix (or `CARGO_TARGET_DIR` when you set one), so the source checkout is never modified. It remaps the checkout path (`--remap-path-prefix`) and strips symbols so the compiled binaries embed no checkout paths, copies both executables into `.gh-wait-stage.*/bin`, runs each one's `--help` from a scratch directory inside the stage, and stops if either does not identify itself. A failed install removes the staging directory. It then creates the bin directory if it does not exist.
+2. **Runtime.** It writes the runtime marker and swaps the staged directory into the prefix. See [recovery](#recovery-from-a-failed-swap).
+3. **Links.** It links each binary from the bin directory, first moving any entry you allowed with `--replace-bin` aside as `NAME.backup-TIMESTAMP.XXXXXX`. Only after both links succeed is the previous runtime deleted.
+4. **Skill.** It installs the agent skill as you chose. A skill copy is staged in a `.gh-wait-skill.*` directory inside the skills directory, which is removed if the copy fails; an upgrade also parks the old copy briefly in a `.gh-wait-skill-old.*` directory there.
 
 Staging directories, parked runtimes and replacement backups may also be created beside their respective destinations.
 
@@ -117,7 +114,7 @@ The skill at `skills/gh-wait` tells coding agents to use gh-wait whenever they w
 - **none**: `--skill=none` installs no skill. Without a terminal, `ask` behaves as `none` and says so.
 ## Upgrade
 
-Pull the new revision of gh-wait (and Parley-vous if its pinned commit changed) and run `./install.sh` again. Re-running is idempotent: it rebuilds the binaries, replaces the runtime that carries the marker, refreshes the links and leaves no staging or backup directories behind. Check what is installed with `cat ~/.gh-wait/.gh-wait-runtime`.
+Pull the new revision of gh-wait and run `./install.sh` again. Re-running is idempotent: it rebuilds the binaries with Cargo, replaces the runtime that carries the marker, refreshes the links and leaves no staging or backup directories behind. Check what is installed with `cat ~/.gh-wait/.gh-wait-runtime`.
 
 ## Uninstall
 
@@ -128,6 +125,6 @@ rm ~/.local/bin/gh-wait ~/.local/bin/gh-wait-view
 rm -r ~/.gh-wait
 ```
 
-_Listing 2. Remove the links and the runtime from a default install._
+_Listing 3. Remove the links and the runtime from a default install._
 
 Remove any skill copies you accepted, such as `~/.claude/skills/gh-wait`. If agent-hub installed the skill, remove it from your hub (`~/.agents/skills/gh-wait` by default) and run `sync-agents`. Run receipts and history live under the Parley-vous state directory (`~/.local/state/parley-vous` by default) and in `.parley-vous/` directories where you ran waits; delete them if you no longer want them.

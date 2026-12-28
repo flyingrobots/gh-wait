@@ -159,7 +159,7 @@ pub fn gh_wait_tool_spec() -> ToolSpec {
     };
     ToolSpec {
         name: gh_wait_schema::TOOL.to_owned(),
-        version: gh_wait_schema::VERSION.to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
         retention_count: DEFAULT_RETENTION_COUNT,
         commands: vec![
             CommandSpec {

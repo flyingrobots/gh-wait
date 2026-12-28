@@ -1,41 +1,59 @@
-# @flyingrobots/gh-wait-view
+---
+title: "@flyingrobots/gh-wait-view package"
+summary: Installation and binary resolution reference for the @flyingrobots/gh-wait-view offline TUI compatibility layer.
+type: reference
+created: 2026-12-21T21:35:00Z
+updated: 2026-12-28T06:00:00-08:00
+visibility: public
+authors:
+  - James Ross
+  - Antigravity
+---
 
-Read-only terminal UI for inspecting Parley-vous `gh-wait` history alongside a Taskalisk task DAG. Works completely offline.
+# `@flyingrobots/gh-wait-view`
+
+`@flyingrobots/gh-wait-view` is a thin Node.js and TypeScript compatibility layer for `gh-wait-view` that delegates execution to the native Rust `gh-wait-view` TUI binary and re-exports typed contracts from `@flyingrobots/gh-wait-schema`. It operates completely offline without contacting GitHub.
 
 ## Prerequisites
 
-- **Node.js `>=22`** (native ESM; Bun and `gh` are **not** required)
+Install the runtime components listed in Table 1 before invoking `@flyingrobots/gh-wait-view`.
+
+| Component                    | Requirement                                                             | Notes                                              |
+| ---------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------- |
+| Node.js                      | `>= 22`                                                                 | Native ESM runtime; Bun and `gh` are not required. |
+| Native `gh-wait-view` binary | Installed via `cargo install gh-wait-view` or set in `GH_WAIT_VIEW_BIN` | Renders the offline history and DAG TUI.           |
+
+_Table 1. Runtime prerequisites for `@flyingrobots/gh-wait-view`. The shim carries zero third-party runtime dependencies beyond `@flyingrobots/gh-wait-schema`._
+
+No GitHub authentication or network access is needed.
 
 ## Install
 
+Install the native binary and npm shim using the runnable commands in Listing 1.
+
 ```sh
+cargo install gh-wait-view
 npm install -g @flyingrobots/gh-wait-view
 ```
 
-Verify the installed CLI from any empty directory:
+_Listing 1. Runnable installation of the native `gh-wait-view` binary and global npm wrapper. Install matching lock-step versions._
+
+Verify the installed CLI from any empty directory using the runnable command in Listing 2.
 
 ```sh
 gh-wait-view --help
 ```
 
-## Self-Contained First Run
+_Listing 2. Runnable CLI smoke check. Exiting `0` confirms the shim located the native `gh-wait-view` executable._
 
-Run from any empty directory with no repository checkout files:
+If the native binary is missing, the shim prints `cargo install gh-wait-view` guidance and exits non-zero.
 
-```sh
-demo=$(mktemp -d)
-mkdir -p "$demo/history"
-cat >"$demo/history/2026-12-21.jsonl" <<'EOF'
-{"event":"run","t":1797887027000,"seq":0,"run":"01DEMO00000000000000000001","tool":"gh-wait","v":"0.1.0","_schema":{"id":"parley-vous.run.bootstrap","version":"1.0.0"}}
-{"event":"result","t":1797887032000,"seq":1,"run":"01DEMO00000000000000000001","outcome":"passed","trigger":"stop","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pr":"https://github.com/example/widgets/pull/7","count":1,"pending":0,"_schema":{"id":"gh-wait.snapshot","version":"1.1.0"}}
-{"event":"end","t":1797887032001,"seq":2,"run":"01DEMO00000000000000000001","status":0,"_schema":{"id":"parley-vous.end","version":"1.0.0"}}
-EOF
-gh-wait-view --history "$demo/history"
-```
+## Binary resolution
 
-Press `q` to exit the viewer.
+The Node.js shim locates the native `gh-wait-view` executable in the strict priority order below:
 
-## Documentation
+1. `GH_WAIT_VIEW_BIN` environment variable (explicit override).
+2. Optional platform package (`@flyingrobots/gh-wait-view-<platform>-<arch>`) when installed.
+3. Native `gh-wait-view` binary on `PATH` (skipping the Node.js shim itself to avoid recursion).
 
-- [Viewer reference & controls](https://github.com/flyingrobots/gh-wait/blob/v0.1.0/docs/topics/viewer/README.md)
-- [Source checkout & standalone `install.sh`](https://github.com/flyingrobots/gh-wait/blob/v0.1.0/docs/topics/install/README.md)
+Signals (`SIGINT`, `SIGTERM`, and `SIGCONT`) are forwarded directly to the native child process. See [the viewer reference and controls](https://github.com/flyingrobots/gh-wait/blob/v0.1.0/docs/topics/viewer/README.md) and [the npm and JSR distribution contract](https://github.com/flyingrobots/gh-wait/blob/v0.1.0/docs/topics/npm-distribution/README.md) for keybindings and distribution contracts.

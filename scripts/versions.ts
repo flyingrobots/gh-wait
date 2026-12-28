@@ -14,13 +14,23 @@ export const PACKAGES = [
   "packages/gh-wait-view",
 ] as const;
 
-export const JSR_MANIFESTS = ["packages/gh-wait-schema/jsr.json"] as const;
+export const JSR_MANIFESTS = [
+  "packages/gh-wait-schema/jsr.json",
+  "packages/gh-wait/jsr.json",
+  "packages/gh-wait-view/jsr.json",
+] as const;
 
 export const CARGO_MANIFEST = "Cargo.toml" as const;
 
 export const CARGO_LOCK = "Cargo.lock" as const;
 
 export const INTERNAL_DEPS = ["@flyingrobots/gh-wait-schema"] as const;
+
+export const CARGO_INTERNAL_DEPS = [
+  "gh-wait-schema",
+  "gh-wait-domain",
+  "gh-wait-adapters",
+] as const;
 
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
@@ -34,6 +44,7 @@ interface PackageJson {
   version?: string;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
+  imports?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -59,20 +70,47 @@ function readCargoWorkspaceVersion(root: string): string | undefined {
   return typeof pkg.version === "string" ? pkg.version : undefined;
 }
 
+function readCargoWorkspaceDeps(
+  root: string,
+): Record<string, string> | undefined {
+  const cargoPath = join(root, CARGO_MANIFEST);
+  if (!existsSync(cargoPath)) {
+    return undefined;
+  }
+  const parsed: unknown = Bun.TOML.parse(readFileSync(cargoPath, "utf8"));
+  if (!isRecord(parsed)) return undefined;
+  const workspace = parsed.workspace;
+  if (!isRecord(workspace)) return undefined;
+  const deps = workspace.dependencies;
+  if (!isRecord(deps)) return undefined;
+  const out: Record<string, string> = {};
+  for (const name of CARGO_INTERNAL_DEPS) {
+    const entry = deps[name];
+    if (isRecord(entry) && typeof entry.version === "string") {
+      out[name] = entry.version;
+    }
+  }
+  return out;
+}
+
 function updateCargoWorkspaceVersion(root: string, version: string): void {
   const cargoPath = join(root, CARGO_MANIFEST);
   const content = readFileSync(cargoPath, "utf8");
   const lines = content.split("\n");
-  let inWorkspacePackage = false;
+  let section = "";
   let replaced = false;
 
   const updated = lines.map((line) => {
     const trimmed = line.trim();
     if (trimmed.startsWith("[")) {
-      inWorkspacePackage = trimmed === "[workspace.package]";
+      section = trimmed;
       return line;
     }
-    if (inWorkspacePackage && !replaced && /^version\s*=/.test(trimmed)) {
+    if (
+      section === "[workspace.package]" &&
+      !replaced &&
+      /^version\s*=/.test(trimmed)
+    ) {
       const nextLine = line.replace(
         /version\s*=\s*(?:"[^"]*"|'[^']*')/,
         `version = "${version}"`,
@@ -80,6 +118,16 @@ function updateCargoWorkspaceVersion(root: string, version: string): void {
       if (nextLine !== line || trimmed === `version = "${version}"`) {
         replaced = true;
         return nextLine;
+      }
+    }
+    if (section === "[workspace.dependencies]") {
+      for (const dep of CARGO_INTERNAL_DEPS) {
+        if (new RegExp(`^${dep}\\s*=`).test(trimmed)) {
+          return line.replace(
+            /version\s*=\s*(?:"[^"]*"|'[^']*')/,
+            `version = "${version}"`,
+          );
+        }
       }
     }
     return line;
@@ -206,6 +254,16 @@ export function checkLockstep(root: string): VersionProblem[] {
         problem: `version ${JSON.stringify(manifest.version)} does not match root lock-step version ${JSON.stringify(expected)}`,
       });
     }
+    for (const dep of INTERNAL_DEPS) {
+      const spec = manifest.imports?.[dep];
+      const expectedImport = `jsr:${dep}@^${expected}`;
+      if (spec !== undefined && spec !== expectedImport) {
+        problems.push({
+          path: rel,
+          problem: `import ${dep} is ${JSON.stringify(spec)}, expected lock-step ${JSON.stringify(expectedImport)}`,
+        });
+      }
+    }
   }
 
   const cargoVersion = readCargoWorkspaceVersion(root);
@@ -214,6 +272,19 @@ export function checkLockstep(root: string): VersionProblem[] {
       path: CARGO_MANIFEST,
       problem: `[workspace.package] version ${JSON.stringify(cargoVersion)} does not match root lock-step version ${JSON.stringify(expected)}`,
     });
+  }
+
+  const cargoDeps = readCargoWorkspaceDeps(root);
+  if (cargoDeps !== undefined) {
+    for (const dep of CARGO_INTERNAL_DEPS) {
+      const spec = cargoDeps[dep];
+      if (spec !== expected) {
+        problems.push({
+          path: CARGO_MANIFEST,
+          problem: `[workspace.dependencies] ${dep} version ${JSON.stringify(spec)} does not match root lock-step version ${JSON.stringify(expected)}`,
+        });
+      }
+    }
   }
 
   const lockPackages = readCargoLockWorkspacePackages(root);
@@ -258,6 +329,13 @@ export function setLockstep(root: string, version: string): string[] {
         }
       }
     }
+    if (pkg.imports) {
+      for (const dep of INTERNAL_DEPS) {
+        if (dep in pkg.imports) {
+          pkg.imports[dep] = `jsr:${dep}@^${version}`;
+        }
+      }
+    }
     writeFileSync(join(root, rel), JSON.stringify(pkg, null, 2) + "\n", "utf8");
     updated.push(rel);
   }
@@ -267,6 +345,24 @@ export function setLockstep(root: string, version: string): string[] {
     updated.push(CARGO_LOCK);
   }
   return updated;
+}
+
+export function checkTagMatch(root: string, tag: string): VersionProblem[] {
+  const problems = checkLockstep(root);
+  if (problems.length > 0) {
+    return problems;
+  }
+  const expected = readJsonManifest(root, "package.json").version;
+  const expectedTag = `v${expected}`;
+  if (tag !== expectedTag) {
+    return [
+      {
+        path: "tag",
+        problem: `release tag ${JSON.stringify(tag)} does not match lock-step version ${JSON.stringify(expectedTag)} across Cargo.toml, package.json, and jsr.json`,
+      },
+    ];
+  }
+  return [];
 }
 
 function main(argv: string[]): number {
@@ -281,12 +377,25 @@ function main(argv: string[]): number {
     console.log(`versions:check: all packages locked at ${version}`);
     return 0;
   }
+  if (argv[0] === "--check-tag" && argv.length === 2 && argv[1]) {
+    const problems = checkTagMatch(root, argv[1]);
+    if (problems.length > 0) {
+      for (const p of problems) console.error(`${p.path}: ${p.problem}`);
+      return 1;
+    }
+    console.log(
+      `versions:check-tag: ${argv[1]} matches all lock-step manifests`,
+    );
+    return 0;
+  }
   if (argv[0] === "--set" && argv.length === 2 && argv[1]) {
     const files = setLockstep(root, argv[1]);
     console.log(`set lock-step version ${argv[1]} in ${files.join(", ")}`);
     return 0;
   }
-  console.error("usage: versions.ts --check | --set <semver>");
+  console.error(
+    "usage: versions.ts --check | --check-tag <vX.Y.Z> | --set <semver>",
+  );
   return 2;
 }
 

@@ -1,11 +1,15 @@
 [package]
 name = "gh-wait-view"
-description = "Terminal UI composition root for the gh-wait-view binary"
+description = "Offline terminal UI viewer for gh-wait Parley-vous histories and task DAGs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["github", "tui", "ratatui", "parley-vous", "ci"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["tests/**"]
 
 [lib]
 name = "gh_wait_view"
@@ -17,9 +21,9 @@ path = "src/main.rs"
 
 [dependencies]
 crossterm = { version = "0.29", default-features = false, features = ["events"] }
-gh-wait-adapters = { path = "../gh-wait-adapters" }
-gh-wait-domain = { path = "../gh-wait-domain" }
-gh-wait-schema = { path = "../gh-wait-schema" }
+gh-wait-adapters = { workspace = true }
+gh-wait-domain = { workspace = true }
+gh-wait-schema = { workspace = true }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }
 
 [dev-dependencies]

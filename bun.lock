@@ -5,11 +5,15 @@
     "": {
       "name": "gh-wait",
       "devDependencies": {
+        "@flyingrobots/bijou": "7.2.0",
+        "@flyingrobots/bijou-node": "7.2.0",
+        "@flyingrobots/bijou-tui": "7.2.0",
         "@flyingrobots/gh-wait-schema": "0.1.0",
         "@flyingrobots/secret-shapes": "0.1.0",
         "@types/bun": "^1.3.0",
         "ajv": "^8.17.1",
         "ajv-formats": "^3.0.1",
+        "jsr": "0.16.1",
         "parley-vous": "github:flyingrobots/parley-vous#e540b3217ae5bfba3bd0b7ad5826879e1b471ee4",
         "prettier": "^3.6.2",
         "typescript": "^5.9.3",
@@ -24,7 +28,6 @@
       },
       "dependencies": {
         "@flyingrobots/gh-wait-schema": "0.1.0",
-        "zod": "4",
       },
     },
     "packages/gh-wait-schema": {
@@ -38,11 +41,7 @@
         "gh-wait-view": "./dist/main.js",
       },
       "dependencies": {
-        "@flyingrobots/bijou": "7.2.0",
-        "@flyingrobots/bijou-node": "7.2.0",
-        "@flyingrobots/bijou-tui": "7.2.0",
         "@flyingrobots/gh-wait-schema": "0.1.0",
-        "zod": "4",
       },
     },
   },
@@ -82,6 +81,10 @@
     "gifenc": ["gifenc@1.0.3", "", {}, "sha512-xdr6AdrfGBcfzncONUOlXMBuc5wJDtOueE3c5rdG0oNgtINLD+f2iFZltrBRZYzACRbKr+mSVU/x98zv2u3jmw=="],
 
     "json-schema-traverse": ["json-schema-traverse@1.0.0", "", {}, "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug=="],
+
+    "jsr": ["jsr@0.16.1", "", { "dependencies": { "node-stream-zip": "^1.15.0" }, "bin": { "jsr": "dist/bin.js" } }, "sha512-a2BCF8RTDRmyijQfMIulEuzqNVFvUxKm7MgCijtNMuapV2O5qeI59ifvxH1+iQ6jcsFAkJXsxOlwrnGP11lFVw=="],
+
+    "node-stream-zip": ["node-stream-zip@1.17.0", "", {}, "sha512-+jPSSbGsth/YEq/5DbqkE+egYT+LfcOYBwtq8ZMOSYzdsBgw9hmjHGyQb1cE6OWrYVaS3lmBTNTf/7vBR0G8nQ=="],
 
     "oled-font-5x7": ["oled-font-5x7@1.0.3", "", {}, "sha512-l25WvKft8CgXYxtaqKdYrAS1P91rnUUUIiOXojAOvjNCsfFzIl1aEsE2JuaRgMh1Euo7slm5lX0w+1qNkL8PpQ=="],
 

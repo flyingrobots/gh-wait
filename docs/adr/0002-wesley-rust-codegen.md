@@ -1,10 +1,14 @@
 ---
 title: "ADR 0002: Wesley Rust codegen target strategy"
 summary: Generate Rust message types and the standalone Rust CLI parser inside the hermetic Wesley Docker pipeline, commit them under crates/gh-wait-schema/src/generated/, and verify SHA-256 digests in manifest.json.
-type: explanation
-status: proposed
+type: decision
+status: draft
 created: 2026-12-28T07:35:00Z
+updated: 2026-12-28T06:00:00-08:00
 visibility: public
+authors:
+  - James Ross
+  - Antigravity
 ---
 
 # ADR 0002: Wesley Rust codegen target strategy
@@ -36,13 +40,17 @@ The Rust port needs native Rust message types and a Rust CLI parser generated fr
 
 ## Pinned generator versions
 
-All three generator pins in [package.json](../../package.json) `config` remain unchanged for Rust codegen:
+All three generator pins in [package.json](../../package.json) `config` remain unchanged for Rust codegen, as recorded in Table 1.
 
 | `package.json` key        | Pinned value                               | Install source in `spec/generate/Dockerfile`                                                                       | Installed binary               | Rust support status                                                                                                                                                                                      |
 | ------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `config.wesley`           | `0.3.0-alpha.4`                            | `cargo install wesley-cli --locked --version "=${WESLEY}"`                                                         | `wesley`                       | Unchanged; lowers `spec/gh-wait.graphql` to L1 IR JSON once for all targets.                                                                                                                             |
 | `config.wesleyParleyVous` | `0.1.0-alpha.3`                            | `cargo install wesley-parley-vous --locked --version "=${WESLEY_PARLEY_VOUS}"`                                     | `wesley-parley-vous`           | Verified in `v0.1.0-alpha.3` (`crates/wesley-parley-vous/src/main.rs` and `src/rust.rs`): supports `wesley-parley-vous rust --out <file> [--ir <file>]`.                                                 |
 | `config.wesleyCliRev`     | `d64d694da7705982029a820ee00281ed28ab339c` | `cargo install --git https://github.com/flyingrobots/wesley-cli --rev "${WESLEY_CLI_REV}" --locked wesley-cli-bin` | `wesley-cli` (`0.1.0-alpha.1`) | Verified at commit `d64d694d` (`crates/wesley-cli-bin/src/cli.rs`, `src/runner.rs`, `crates/wesley-cli-rust/src/lib.rs`): supports `wesley-cli generate <SCHEMA.graphql> --target rust --out-dir <DIR>`. |
+
+_Table 1. Pinned Wesley generator toolchain versions in `package.json`. Every binary already supports both TypeScript and Rust code generation._
+
+No generator upgrades are required to emit the Rust message and CLI targets.
 
 ### Why no pin bumps are needed
 
@@ -67,6 +75,8 @@ RUN --network=none test "$(ls /sys/class/net)" = lo \
  && wesley-cli generate spec/gh-wait-cli.graphql --target typescript --out-dir out/generated/cli \
  && wesley-cli generate spec/gh-wait-cli.graphql --target rust --out-dir out/rust/cli
 ```
+
+_Listing 1. Illustrative `--network=none` Docker `generate` stage emitting all five JSON Schema, TypeScript, and Rust targets from one lowered IR._
 
 Command-level notes verified against the pinned sources:
 
@@ -94,9 +104,13 @@ Every artifact emitted by `out` maps 1-to-1 to a committed repository path and a
 | `wesley-parley-vous rust --ir ir.json --out out/rust/messages.rs`                              | `out/rust/messages.rs`                                                   | `crates/gh-wait-schema/src/generated/messages.rs`                                                               | `rust` (map)                      |
 | `wesley-cli generate spec/gh-wait-cli.graphql --target rust --out-dir out/rust/cli`            | `out/rust/cli/cli.rs`, `out/rust/cli/cli.provenance.json`                | `crates/gh-wait-schema/src/generated/cli/cli.rs`, `crates/gh-wait-schema/src/generated/cli/cli.provenance.json` | `rust` (map)                      |
 
+_Table 2. Mapping from Docker `out/` generator paths to committed repository files and `manifest.json` sections. Every emitted file is digest-pinned._
+
+All five target commands run inside the same offline stage so TypeScript, JSON Schema, and Rust outputs stay locked together.
+
 ### Manifest additions for `T05`
 
-`T05` extends `Manifest` and `GeneratedOutput` in [scripts/generate.ts](../../scripts/generate.ts) with a `rust: Record<string, string>` digest map covering every file under `crates/gh-wait-schema/src/generated/` (illustrative shape with placeholders for the SHA-256 digests):
+`T05` extends `Manifest` and `GeneratedOutput` in [scripts/generate.ts](../../scripts/generate.ts) with a `rust: Record<string, string>` digest map covering every file under `crates/gh-wait-schema/src/generated/`, as illustrated in Listing 2.
 
 ```json
 {
@@ -107,6 +121,8 @@ Every artifact emitted by `out` maps 1-to-1 to a committed repository path and a
   }
 }
 ```
+
+_Listing 2. Illustrative `rust` digest map added to `packages/gh-wait-schema/schemas/manifest.json`. Actual runs record lowercase 64-hex SHA-256 digests._
 
 Verification rules in [scripts/generate.ts](../../scripts/generate.ts):
 

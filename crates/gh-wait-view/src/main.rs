@@ -20,6 +20,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 const HELP_SYNOPSIS: &str = "gh-wait-view [--history DIR] [--dag FILE] [--focus OWNER/REPO#N]";
+const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 const REFRESH_INTERVAL: Duration = Duration::from_millis(1500);
 
 fn main() -> ExitCode {
@@ -47,8 +48,8 @@ fn main() -> ExitCode {
             println!("{HELP_SYNOPSIS}");
             ExitCode::SUCCESS
         }
-        Ok(CliAction::Version { version }) => {
-            println!("gh-wait-view {version}");
+        Ok(CliAction::Version { .. }) => {
+            println!("gh-wait-view {PKG_VERSION}");
             ExitCode::SUCCESS
         }
         Ok(CliAction::Command(CliArgs::View(view_args))) => match run_viewer(view_args) {

@@ -47,6 +47,7 @@ const FORBIDDEN_IO_CRATES: &[&str] = &[
     "crossterm",
     "ctrlc",
     "fs-err",
+    "gh-wait",
     "gh-wait-adapters",
     "gh-wait-cli",
     "gh-wait-view",

@@ -13,6 +13,7 @@ import {
   failingMv,
   fakeTool,
   installer,
+  realCargo,
   sandbox,
   skillDigest,
 } from "./install_sandbox.ts";
@@ -86,16 +87,16 @@ it("keeps an earlier copy that is edited while the installer builds", () => {
   try {
     const claude = join(s.home, ".claude/skills");
     const dest = olderCopy(claude);
-    // A bun wrapper that edits the copy during the build, after the
+    // A cargo wrapper that edits the copy during the build, after the
     // installer has classified it as an untouched upgrade.
-    fakeTool(s.fakebin, "bun", [
+    fakeTool(s.fakebin, "cargo", [
       "#!/bin/bash",
       'if [[ "$1" == build ]]; then printf "edited during build\\n" >> "$EDIT_DURING_BUILD"; fi',
-      'exec "$REAL_BUN" "$@"',
+      'exec "$REAL_CARGO" "$@"',
     ]);
     const r = s.run(["--skill=copy"], installer, {
       EDIT_DURING_BUILD: join(dest, "SKILL.md"),
-      REAL_BUN: process.execPath,
+      REAL_CARGO: realCargo,
     });
     expect(r.status).toBe(1);
     expect(r.err).toContain("skill conflict");
@@ -137,14 +138,14 @@ it("prints where an edited earlier copy is when it cannot be put back", () => {
   try {
     const claude = join(s.home, ".claude/skills");
     const dest = olderCopy(claude);
-    fakeTool(s.fakebin, "bun", [
+    fakeTool(s.fakebin, "cargo", [
       "#!/bin/bash",
       'if [[ "$1" == build ]]; then printf "edited during build\\n" >> "$EDIT_DURING_BUILD"; fi',
-      'exec "$REAL_BUN" "$@"',
+      'exec "$REAL_CARGO" "$@"',
     ]);
     const r = s.run(["--skill=copy"], installer, {
       EDIT_DURING_BUILD: join(dest, "SKILL.md"),
-      REAL_BUN: process.execPath,
+      REAL_CARGO: realCargo,
       MV_FAIL: "*/.gh-wait-skill-old.*/prev",
     });
     expect(r.status).toBe(1);
@@ -185,14 +186,14 @@ it("removes the unused skill stage when an edited copy is kept, even when anothe
     const codex = join(s.home, ".codex/skills");
     const dest = olderCopy(claude);
     mkdirSync(codex, { recursive: true });
-    fakeTool(s.fakebin, "bun", [
+    fakeTool(s.fakebin, "cargo", [
       "#!/bin/bash",
       'if [[ "$1" == build ]]; then printf "edited during build\\n" >> "$EDIT_DURING_BUILD"; fi',
-      'exec "$REAL_BUN" "$@"',
+      'exec "$REAL_CARGO" "$@"',
     ]);
     const r = s.run(["--skill=copy"], installer, {
       EDIT_DURING_BUILD: join(dest, "SKILL.md"),
-      REAL_BUN: process.execPath,
+      REAL_CARGO: realCargo,
     });
     expect(r.status).toBe(1);
     expect(readdirSync(claude)).toEqual(["gh-wait"]);

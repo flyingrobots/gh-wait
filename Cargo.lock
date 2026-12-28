@@ -263,6 +263,9 @@ version = "0.1.0"
 [[package]]
 name = "gh-wait-domain"
 version = "0.1.0"
+dependencies = [
+ "gh-wait-schema",
+]
 
 [[package]]
 name = "gh-wait-schema"

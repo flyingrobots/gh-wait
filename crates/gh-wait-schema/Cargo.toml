@@ -1,0 +1,11 @@
+[package]
+name = "gh-wait-schema"
+description = "Generated schemas, message types, and CLI parser contracts for gh-wait"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

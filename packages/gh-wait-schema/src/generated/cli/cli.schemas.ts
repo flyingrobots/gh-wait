@@ -34,6 +34,39 @@ export const commandArgSchemas = {
       "url"
     ]
   },
+  "commit": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "CommitArgs",
+    "description": "Wait for all check-runs on a commit to complete.",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "repo": {
+        "type": "string"
+      },
+      "interval": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647,
+        "default": 30
+      },
+      "sha": {
+        "type": "string"
+      },
+      "timeout": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647,
+        "default": 1800
+      }
+    },
+    "required": [
+      "interval",
+      "repo",
+      "sha",
+      "timeout"
+    ]
+  },
   "review": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "ReviewArgs",
@@ -62,6 +95,68 @@ export const commandArgSchemas = {
       "head",
       "timeout",
       "url"
+    ]
+  },
+  "run": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "RunArgs",
+    "description": "Wait for a GitHub Actions workflow run to complete.",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "url": {
+        "type": "string"
+      },
+      "interval": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647,
+        "default": 30
+      },
+      "timeout": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647,
+        "default": 1800
+      }
+    },
+    "required": [
+      "interval",
+      "timeout",
+      "url"
+    ]
+  },
+  "tag": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "TagArgs",
+    "description": "Wait for a GitHub tag reference to appear.",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "repo": {
+        "type": "string"
+      },
+      "tag": {
+        "type": "string"
+      },
+      "interval": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647,
+        "default": 30
+      },
+      "timeout": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647,
+        "default": 1800
+      }
+    },
+    "required": [
+      "interval",
+      "repo",
+      "tag",
+      "timeout"
     ]
   },
   "view": {
@@ -137,6 +232,51 @@ export const invocationSchema = {
       "additionalProperties": false,
       "properties": {
         "args": {
+          "title": "CommitArgs",
+          "description": "Wait for all check-runs on a commit to complete.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repo": {
+              "type": "string"
+            },
+            "interval": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "default": 30
+            },
+            "sha": {
+              "type": "string"
+            },
+            "timeout": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "default": 1800
+            }
+          },
+          "required": [
+            "interval",
+            "repo",
+            "sha",
+            "timeout"
+          ]
+        },
+        "command": {
+          "const": "commit"
+        }
+      },
+      "required": [
+        "args",
+        "command"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "args": {
           "title": "ReviewArgs",
           "description": "Wait for a submitted review on this commit.",
           "type": "object",
@@ -167,6 +307,92 @@ export const invocationSchema = {
         },
         "command": {
           "const": "review"
+        }
+      },
+      "required": [
+        "args",
+        "command"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "title": "RunArgs",
+          "description": "Wait for a GitHub Actions workflow run to complete.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "interval": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "default": 30
+            },
+            "timeout": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "default": 1800
+            }
+          },
+          "required": [
+            "interval",
+            "timeout",
+            "url"
+          ]
+        },
+        "command": {
+          "const": "run"
+        }
+      },
+      "required": [
+        "args",
+        "command"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "title": "TagArgs",
+          "description": "Wait for a GitHub tag reference to appear.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repo": {
+              "type": "string"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "interval": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "default": 30
+            },
+            "timeout": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "default": 1800
+            }
+          },
+          "required": [
+            "interval",
+            "repo",
+            "tag",
+            "timeout"
+          ]
+        },
+        "command": {
+          "const": "tag"
         }
       },
       "required": [

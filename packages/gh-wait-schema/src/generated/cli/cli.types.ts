@@ -11,11 +11,31 @@ export interface ChecksArgs {
   readonly url: string;
 }
 
+export interface CommitArgs {
+  readonly interval: number;
+  readonly repo: string;
+  readonly sha: string;
+  readonly timeout: number;
+}
+
 export interface ReviewArgs {
   readonly by: string;
   readonly head: string;
   readonly timeout: number;
   readonly url: string;
+}
+
+export interface RunArgs {
+  readonly interval: number;
+  readonly timeout: number;
+  readonly url: string;
+}
+
+export interface TagArgs {
+  readonly interval: number;
+  readonly repo: string;
+  readonly tag: string;
+  readonly timeout: number;
 }
 
 export interface ViewArgs {
@@ -36,7 +56,10 @@ export interface GhWaitSnapshot {
 
 export type CliArgs =
   | { readonly command: "checks"; readonly args: ChecksArgs }
+  | { readonly command: "commit"; readonly args: CommitArgs }
   | { readonly command: "review"; readonly args: ReviewArgs }
+  | { readonly command: "run"; readonly args: RunArgs }
+  | { readonly command: "tag"; readonly args: TagArgs }
   | { readonly command: "view"; readonly args: ViewArgs }
 ;
 

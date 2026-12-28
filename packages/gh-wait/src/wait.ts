@@ -56,7 +56,8 @@ export function parse(command: string, args: string[]): Target {
   }
   if (
     parsed.value.kind !== "command" ||
-    parsed.value.invocation.command === "view"
+    (parsed.value.invocation.command !== "checks" &&
+      parsed.value.invocation.command !== "review")
   ) {
     throw Error("Only review requires --by LOGIN; only checks takes --expect");
   }

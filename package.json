@@ -8,7 +8,7 @@
   "scripts": {
     "build": "bun run scripts/build.ts",
     "test": "bun test",
-    "check": "tsc -p tsconfig.writer.json && tsc -p tsconfig.check.json && tsc -p packages/gh-wait-schema/tsconfig.json --noEmit && tsc -p packages/gh-wait/tsconfig.build.json --noEmit && tsc -p packages/gh-wait-view/tsconfig.build.json --noEmit",
+    "check": "tsc -p tsconfig.json --noEmit && tsc -p packages/gh-wait-schema/tsconfig.json --noEmit && tsc -p packages/gh-wait/tsconfig.build.json --noEmit && tsc -p packages/gh-wait-view/tsconfig.build.json --noEmit",
     "generate": "bun run scripts/generate.ts",
     "generate:check": "bun run scripts/generate.ts --check",
     "versions:check": "bun run scripts/versions.ts --check",
@@ -22,16 +22,9 @@
     "wesleyCliRev": "d64d694da7705982029a820ee00281ed28ab339c"
   },
   "devDependencies": {
-    "@flyingrobots/bijou": "7.2.0",
-    "@flyingrobots/bijou-node": "7.2.0",
-    "@flyingrobots/bijou-tui": "7.2.0",
     "@flyingrobots/gh-wait-schema": "0.1.0",
-    "@flyingrobots/secret-shapes": "0.1.0",
     "@types/bun": "^1.3.0",
-    "ajv": "^8.17.1",
-    "ajv-formats": "^3.0.1",
     "jsr": "0.16.1",
-    "parley-vous": "github:flyingrobots/parley-vous#e540b3217ae5bfba3bd0b7ad5826879e1b471ee4",
     "prettier": "^3.6.2",
     "typescript": "^5.9.3",
     "zod": "4"

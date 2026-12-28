@@ -21,7 +21,7 @@ authors:
 
 ## Context
 
-The TypeScript CLI ([main.ts](../../packages/gh-wait/src/main.ts)) imports `defineTool` and `main` from `parley-vous/write`, pinned in [package.json](../../package.json) to `github:flyingrobots/parley-vous#e540b3217ae5bfba3bd0b7ad5826879e1b471ee4`, alongside `@flyingrobots/secret-shapes` `0.1.0`. The Rust port must produce byte-compatible Parley-vous NDJSON streams, per-run receipts with 100-run retention, daily `YYYY-MM-DD.jsonl` history files, `--human` / `--humanize` output, `--dry-run`, `--schema`, and exit codes `3` (startup failure) and `4` (sink/protocol failure), while publishing pure Rust crates to `crates.io` with zero git dependencies (`#55`).
+The former TypeScript CLI (`packages/gh-wait/src/main.ts`) imported `defineTool` and `main` from `parley-vous/write` alongside `@flyingrobots/secret-shapes` `0.1.0`. The Rust port must produce byte-compatible Parley-vous NDJSON streams, per-run receipts with 100-run retention, daily `YYYY-MM-DD.jsonl` history files, `--human` / `--humanize` output, `--dry-run`, `--schema`, and exit codes `3` (startup failure) and `4` (sink/protocol failure), while publishing pure Rust crates to `crates.io` with zero git dependencies (`#55`).
 
 Inspection of the upstream `flyingrobots/parley-vous` Rust workspace shows why an upstream crate dependency cannot satisfy that requirement today:
 
@@ -89,7 +89,7 @@ _Table 3. Pinned Draft 2020-12 JSON Schemas validated in `gh-wait-adapters` inte
 
 ## `ParleySinkPort` contract surface
 
-In the TypeScript implementation, every wait orchestrator ([waiter.ts](../../packages/gh-wait/src/waiter.ts), [run_waiter.ts](../../packages/gh-wait/src/run_waiter.ts), [commit_waiter.ts](../../packages/gh-wait/src/commit_waiter.ts), and [tag_waiter.ts](../../packages/gh-wait/src/tag_waiter.ts)) depends only on `Sink = Pick<Run, "result" | "error" | "end">`. The Rust domain crate (`crates/gh-wait-domain`) MUST preserve that same narrow port so domain orchestrators remain pure and IO-free.
+In the former TypeScript implementation, every wait orchestrator (`packages/gh-wait/src/waiter.ts`, `run_waiter.ts`, `commit_waiter.ts`, and `tag_waiter.ts`) depended only on `Sink = Pick<Run, "result" | "error" | "end">`. The Rust domain crate (`crates/gh-wait-domain`) MUST preserve that same narrow port so domain orchestrators remain pure and IO-free.
 
 Illustrative Rust trait surface for `crates/gh-wait-domain/src/ports.rs` (T11 `#45`) and `crates/gh-wait-adapters/src/parley.rs` (T12 `#46`):
 
@@ -152,11 +152,11 @@ All wait orchestrators emit domain payloads exclusively through this three-metho
 3. **Bootstrap and head:** Emit `run` (`seq: 0`, stdout only, with `inv`, optional `session` from `PARLEY_VOUS_SESSION`, `paths.receipt`, and optional `paths.history`) followed by `receipt.head` (`seq: 1`, receipt and mirrored history, carrying `tool: "gh-wait"`, `v`, `inv`, `dry_run`, optional `session`, redacted `argv`, `resolved`, `inputs: []`, `effects` including `bookkeeping`, and optional `redacted` including `redacted.env`).
 4. **Startup failure:** Emit a single `startup.failed` line (`seq: 0`) to stderr and exit with status `3` when arguments fail validation, no writable receipt location exists (`startup.receipt_unwritable`), `PARLEY_VOUS_SESSION` or another identity value carries a declared secret (`startup.secret_in_identity`), or a chosen receipt path/run ID carries a declared secret (`startup.secret_in_path`). Fall back to placeholder run ID `00000000000000000000000000` only when 17 consecutive ULID generation attempts fail the secret-free (`unfree`) check (not for path-only collisions).
 5. **Sink failure latching:** Mirror `Run` in `parley-vous/write`: a failed stdout, stderr, or receipt write latches `sink_failed` and forces `end.status = 4` (never `3`, which is reserved for `startup.failed`).
-6. **`--human` / `--humanize` rendering:** Suppress `run` and `status == 0` `end` lines, format `result` lines identically to [main.ts](../../packages/gh-wait/src/main.ts) (including local ETA formatting), and format `error`/`warning` diagnostics as single-line prose while keeping receipt and history files in full JSONL.
+6. **`--human` / `--humanize` rendering:** Suppress `run` and `status == 0` `end` lines, format `result` lines identically to the former TypeScript `main.ts` (including local ETA formatting), and format `error`/`warning` diagnostics as single-line prose while keeping receipt and history files in full JSONL.
 
 ## Receipt storage, daily history, and retention
 
-The Rust adapter MUST match the storage and retention rules of `location.ts`, `history.ts`, and `tool.ts` from `flyingrobots/parley-vous@e540b3217ae5bfba3bd0b7ad5826879e1b471ee4` and `retention: { count: 100 }` in [main.ts](../../packages/gh-wait/src/main.ts):
+The Rust adapter MUST match the storage and retention rules of `location.ts`, `history.ts`, and `tool.ts` from `flyingrobots/parley-vous@e540b3217ae5bfba3bd0b7ad5826879e1b471ee4` and `retention: { count: 100 }` from the former TypeScript `main.ts`:
 
 ### Per-run receipt location
 
@@ -186,7 +186,7 @@ The Rust adapter implements two-layer native redaction in `crates/gh-wait-adapte
 
 ### Layer 1: Declared-secret value scrubbing (Parley-vous §5.3 parity)
 
-- Every `gh-wait` subcommand (`checks`, `review`, `run`, `commit`, `tag`) declares `secrets: ["GH_TOKEN", "GITHUB_TOKEN"]`, matching [main.ts](../../packages/gh-wait/src/main.ts).
+- Every `gh-wait` subcommand (`checks`, `review`, `run`, `commit`, `tag`) declares `secrets: ["GH_TOKEN", "GITHUB_TOKEN"]`, matching the former TypeScript `main.ts`.
 - At startup, collect non-empty values of `GH_TOKEN` and `GITHUB_TOKEN` from the process environment, along with their JSON-escaped spellings whenever a value contains characters JSON escapes (quotes, backslashes, or control characters).
 - Refuse to choose any run ID or receipt path containing a declared secret value (startup failure exit `3`); refuse any history path containing a declared secret value (`history.unavailable` warning).
 - Before any record is written to stdout, stderr, receipt, or history, scrub every occurrence of a declared secret value (ordered longest-first) inside payload strings, scalar values, and object keys of tool payloads (matching `redact.ts`), replacing matched spans with the literal `[redacted]`.

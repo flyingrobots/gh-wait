@@ -1,10 +1,8 @@
 // A separate process can read the two histories. It cannot dispatch a job.
-import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { checkRecord, SCHEMAS } from "parley-vous/write";
-import schemaV10 from "../schemas/wait.json";
-import { snapshotSchema as schemaV11 } from "@flyingrobots/gh-wait-schema";
+import { SNAPSHOT_SCHEMA_REF } from "@flyingrobots/gh-wait-schema";
 const root = resolve(z.string().min(1).parse(process.argv[2]));
 const sha = "a".repeat(40);
 const url = "https://github.com/example/recovery/pull/1";
@@ -13,35 +11,71 @@ const read = (...path: string[]): unknown =>
 const injection = z
   .object({ start: z.number(), completed: z.number(), resumed: z.number() })
   .parse(read("injection.json"));
+
+const baseRecordSchema = z
+  .object({
+    event: z.string(),
+    run: z.string().min(1),
+    seq: z.number().int().nonnegative(),
+    t: z.number().int().nonnegative(),
+    _schema: z.object({ id: z.string(), version: z.string() }),
+  })
+  .passthrough();
+
+const receiptHeadSchema = baseRecordSchema.extend({
+  event: z.literal("receipt.head"),
+  tool: z.string().min(1),
+  resolved: z.record(z.string(), z.unknown()),
+  _schema: z.object({
+    id: z.literal("parley-vous.receipt.head"),
+    version: z.literal("1.0.0"),
+  }),
+});
+
+const snapshotRecordSchema = baseRecordSchema.extend({
+  event: z.literal("result"),
+  pr: z.string().url(),
+  head: z.string().regex(/^[0-9a-f]{40}$/),
+  actual: z.string().optional(),
+  outcome: z.string().min(1),
+  trigger: z.enum(["attach", "event", "stop"]),
+  count: z.number().int().nonnegative(),
+  pending: z.number().int().nonnegative(),
+  _schema: z.object({
+    id: z.literal(SNAPSHOT_SCHEMA_REF.id),
+    version: z.enum(["1.0.0", SNAPSHOT_SCHEMA_REF.version]),
+  }),
+});
+
+const endRecordSchema = baseRecordSchema.extend({
+  event: z.literal("end"),
+  status: z.number().int().nonnegative(),
+  _schema: z.object({
+    id: z.literal("parley-vous.end"),
+    version: z.literal("1.0.0"),
+  }),
+});
+
+function validateEvidenceRecord(raw: unknown) {
+  const base = baseRecordSchema.parse(raw);
+  switch (base.event) {
+    case "receipt.head":
+      return receiptHeadSchema.parse(raw);
+    case "result":
+      return snapshotRecordSchema.parse(raw);
+    case "end":
+      return endRecordSchema.parse(raw);
+    default:
+      throw Error(`Invalid evidence event: ${base.event}`);
+  }
+}
+
 function evidence(job: "review" | "checks") {
   const dir = join(root, job, "history");
   const records = readdirSync(dir)
     .sort()
     .flatMap((name) => readFileSync(join(dir, name), "utf8").trim().split("\n"))
-    .map((line) => {
-      const r = z
-        .object({
-          event: z.string(),
-          run: z.string(),
-          seq: z.number(),
-          t: z.number(),
-          _schema: z.object({ id: z.string(), version: z.string() }),
-        })
-        .passthrough()
-        .parse(JSON.parse(line));
-      const def =
-        r._schema.id === "gh-wait.snapshot"
-          ? r._schema.version === "1.0.0"
-            ? schemaV10
-            : r._schema.version === "1.1.0"
-              ? schemaV11
-              : undefined
-          : SCHEMAS.find(
-              (s) => s.id === r._schema.id && s.version === r._schema.version,
-            )?.schema;
-      if (!def || !checkRecord(r, def).ok) throw Error("Invalid evidence");
-      return r;
-    });
+    .map((line) => validateEvidenceRecord(JSON.parse(line)));
   const first = records[0],
     end = records.at(-1);
   if (

@@ -15,7 +15,7 @@ Use [checks](#checks) for the check set and [review](#review) for a submission f
 [Install the tools](../../../README.md#install-the-tools) and authenticate GitHub CLI with read access. Verify that `gh event listen --help` works. Set `PR_URL` to the canonical pull request URL and `HEAD_SHA` to the full revision you intend to observe. Listing 1 uses your values.
 
 ```sh
-bun packages/gh-wait/src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \
+gh-wait checks "${PR_URL:?set the GitHub pull request URL}" \
   --head "${HEAD_SHA:?set the full commit SHA}" --timeout 1800 --human
 ```
 
@@ -29,12 +29,12 @@ If a job name appears more than once in any one run, the waiter keeps every entr
 
 ### Expect named checks
 
-Right after a push, GitHub can report a fast app check before the CI workflows register their own. In the native Rust `gh-wait` binary, when `--expect` is omitted and the reported set contains only `SKIPPED` or `NEUTRAL` checks, the waiter keeps listening for a bounded 30-second registration grace window (capped by `--timeout`) before concluding `no_success`, so late GitHub Actions workflows can register without exiting prematurely. A fast check that already returned `SUCCESS` still ends the wait immediately as `passed`, so `--expect` remains necessary whenever a fast passing check can beat slower required workflows.
+Right after a push, GitHub can report a fast app check before the CI workflows register their own. When `--expect` is omitted and the reported set contains only `SKIPPED` or `NEUTRAL` checks, the waiter keeps listening for a bounded 30-second registration grace window (capped by `--timeout`) before concluding `no_success`, so late GitHub Actions workflows can register without exiting prematurely. A fast check that already returned `SUCCESS` still ends the wait immediately as `passed`, so `--expect` remains necessary whenever a fast passing check can beat slower required workflows.
 
 Name the checks the revision must report with `--expect`, once per check, as Listing 2 shows. The wait stays open until every named check has reported and the whole set has finished, and once every expected check has reported with only `SKIPPED` or `NEUTRAL` conclusions the waiter returns `no_success` immediately without waiting for the registration grace window. A named check that has not reported counts toward `pending`. Names match GitHub's check-run name or status context exactly, including case.
 
 ```sh
-bun packages/gh-wait/src/main.ts checks "${PR_URL:?set the GitHub pull request URL}" \
+gh-wait checks "${PR_URL:?set the GitHub pull request URL}" \
   --head "${HEAD_SHA:?set the full commit SHA}" \
   --expect "Rust quality gates" --expect "Dependency policy" --human
 ```
@@ -48,7 +48,7 @@ Without `--expect`, the waiter decides on whatever set GitHub reports. A check n
 Set `REVIEWER` to a GitHub login. Listing 3 uses the same URL and commit as Listing 1.
 
 ```sh
-bun packages/gh-wait/src/main.ts review "${PR_URL:?set the GitHub pull request URL}" \
+gh-wait review "${PR_URL:?set the GitHub pull request URL}" \
   --head "${HEAD_SHA:?set the full commit SHA}" \
   --by "${REVIEWER:?set the reviewer login}" --human
 ```
@@ -62,7 +62,7 @@ A review in state `APPROVED`, `COMMENTED` or `CHANGES_REQUESTED` on that commit 
 Wait locally for a GitHub Actions workflow run to complete without burning agent turns on timers or manual polls:
 
 ```sh
-bun packages/gh-wait/src/main.ts run "https://github.com/OWNER/REPO/actions/runs/RUN_ID" \
+gh-wait run "https://github.com/OWNER/REPO/actions/runs/RUN_ID" \
   --timeout 1800 --interval 30 --human
 ```
 
@@ -73,7 +73,7 @@ Exits `0` on `success`, `1` on `failure` / `cancelled` / `skipped` / `neutral`, 
 Wait locally for all check-runs on a commit SHA to complete:
 
 ```sh
-bun packages/gh-wait/src/main.ts commit OWNER/REPO --sha "${COMMIT_SHA:?set the full commit SHA}" \
+gh-wait commit OWNER/REPO --sha "${COMMIT_SHA:?set the full commit SHA}" \
   --timeout 1800 --interval 30 --human
 ```
 
@@ -84,7 +84,7 @@ Accepts `OWNER/REPO` or `https://github.com/OWNER/REPO` with a required 40-hex `
 Wait locally for a GitHub tag reference to appear:
 
 ```sh
-bun packages/gh-wait/src/main.ts tag OWNER/REPO TAG \
+gh-wait tag OWNER/REPO TAG \
   --timeout 1800 --interval 30 --human
 ```
 
@@ -111,7 +111,7 @@ Supply each wait option once, except `--expect`. The writer retains up to 100 ru
 
 An attached listener reads GitHub on attachment and relevant events. A local watchdog checks the wall clock every second. A gap of at least five seconds or a `SIGCONT` process signal prompts an immediate read if time remains. A gap alone cannot identify the cause.
 
-If the read fails or work remains pending, the waiter reconnects and reads again on attachment. Sleep counts toward the original deadline. At timeout, disconnection, or (in the native Rust `gh-wait` binary) an unavailable event stream termination, a final reconciliation read can take up to 30 additional seconds so completed checks still resolve accurately. A result found then describes the state at observation time. It cannot establish whether the condition was met before the deadline.
+If the read fails or work remains pending, the waiter reconnects and reads again on attachment. Sleep counts toward the original deadline. At timeout, disconnection, or an unavailable event stream termination, a final reconciliation read can take up to 30 additional seconds so completed checks still resolve accurately. A result found then describes the state at observation time. It cannot establish whether the condition was met before the deadline.
 
 ## Result records
 

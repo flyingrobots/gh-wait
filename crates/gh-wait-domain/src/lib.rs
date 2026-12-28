@@ -9,9 +9,11 @@
 
 mod poll_validation;
 
+pub mod clock;
 pub mod commit_wait;
 pub mod run_wait;
 pub mod tag_wait;
+pub mod wait;
 
 pub use commit_wait::{
     CommitCheck, CommitSnapshot, CommitTarget, CommitValidationError, decide_commit,

@@ -21,9 +21,8 @@ use std::process::Command;
 ///
 /// Adding a pure data crate here requires deliberate review; IO, async-runtime,
 /// process, signal, terminal, and filesystem crates must never be admitted.
-/// The pure serialization and proc-macro crates below are transitive
-/// dependencies of `gh-wait-schema` (verified via `cargo tree --all-features
-/// --target all`).
+/// The pure serialization and proc-macro crates below are the exact normal
+/// transitive dependencies of `gh-wait-schema` (`serde` + `serde_json`).
 const ALLOWED_DOMAIN_CRATES: &[&str] = &[
     "gh-wait-domain",
     "gh-wait-schema",

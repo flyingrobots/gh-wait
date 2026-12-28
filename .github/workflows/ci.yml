@@ -56,6 +56,10 @@ jobs:
         working-directory: gh-wait
         run: bun run build
 
+      - name: Verify JSR dry-run publish for @flyingrobots/gh-wait-schema
+        working-directory: gh-wait/packages/gh-wait-schema
+        run: npx --yes jsr publish --dry-run
+
       # ubuntu-latest ships ShellCheck; print its version so a runner image
       # change that alters the verdict is visible in the log.
       - name: Lint the installer

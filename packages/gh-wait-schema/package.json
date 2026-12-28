@@ -1,6 +1,6 @@
 {
   "name": "@flyingrobots/gh-wait-schema",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shared Wesley-generated TypeScript types and JSON Schema for gh-wait and gh-wait-view.",
   "type": "module",
   "license": "Apache-2.0",

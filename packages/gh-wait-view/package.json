@@ -1,6 +1,6 @@
 {
   "name": "@flyingrobots/gh-wait-view",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read-only terminal UI for inspecting Parley-vous gh-wait history beside a Taskalisk DAG.",
   "type": "module",
   "license": "Apache-2.0",
@@ -35,6 +35,6 @@
     "build": "bun run ../../scripts/build.ts gh-wait-view"
   },
   "dependencies": {
-    "@flyingrobots/gh-wait-schema": "0.1.0"
+    "@flyingrobots/gh-wait-schema": "0.2.0"
   }
 }

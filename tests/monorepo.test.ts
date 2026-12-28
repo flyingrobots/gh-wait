@@ -48,7 +48,7 @@ describe("monorepo lock-step versioning and shared schema package", () => {
   test("setLockstep updates all packages and internal dependencies together, and checkLockstep catches drift", () => {
     const dir = copyPackageManifests();
     try {
-      setLockstep(dir, "0.2.0");
+      setLockstep(dir, "0.9.0");
       expect(checkLockstep(dir)).toEqual([]);
 
       const viewPkgPath = join(dir, "packages/gh-wait-view/package.json");
@@ -56,7 +56,7 @@ describe("monorepo lock-step versioning and shared schema package", () => {
         version: string;
         dependencies: Record<string, string>;
       };
-      viewPkg.version = "0.2.1";
+      viewPkg.version = "0.9.1";
       viewPkg.dependencies["@flyingrobots/gh-wait-schema"] = "0.1.0";
       writeFileSync(
         viewPkgPath,
@@ -77,20 +77,20 @@ describe("monorepo lock-step versioning and shared schema package", () => {
   test("checkLockstep catches version drift in Cargo.toml and packages/gh-wait-schema/jsr.json", () => {
     const dir = copyPackageManifests();
     try {
-      setLockstep(dir, "0.2.0");
+      setLockstep(dir, "0.9.0");
       expect(checkLockstep(dir)).toEqual([]);
 
       const jsrPath = join(dir, "packages/gh-wait-schema/jsr.json");
       const jsr = JSON.parse(readFileSync(jsrPath, "utf8")) as {
         version: string;
       };
-      jsr.version = "0.2.1";
+      jsr.version = "0.9.1";
       writeFileSync(jsrPath, JSON.stringify(jsr, null, 2) + "\n", "utf8");
 
       const cargoPath = join(dir, "Cargo.toml");
       const cargo = readFileSync(cargoPath, "utf8").replace(
-        'version = "0.2.0"',
-        'version = "0.2.2"',
+        'version = "0.9.0"',
+        'version = "0.9.2"',
       );
       writeFileSync(cargoPath, cargo, "utf8");
 
@@ -101,10 +101,10 @@ describe("monorepo lock-step versioning and shared schema package", () => {
       ]);
 
       // Also catch drift in [workspace.dependencies] internal crate versions.
-      setLockstep(dir, "0.2.0");
+      setLockstep(dir, "0.9.0");
       expect(checkLockstep(dir)).toEqual([]);
       const driftedDep = readFileSync(cargoPath, "utf8").replace(
-        'gh-wait-schema = { version = "0.2.0"',
+        'gh-wait-schema = { version = "0.9.0"',
         'gh-wait-schema = { version = "0.1.0"',
       );
       writeFileSync(cargoPath, driftedDep, "utf8");
@@ -120,19 +120,19 @@ describe("monorepo lock-step versioning and shared schema package", () => {
   test("setLockstep refreshes Cargo.lock workspace package versions and checkLockstep catches Cargo.lock drift", () => {
     const dir = copyPackageManifests();
     try {
-      const updated = setLockstep(dir, "0.2.0");
+      const updated = setLockstep(dir, "0.9.0");
       expect(updated).toContain("Cargo.lock");
       expect(checkLockstep(dir)).toEqual([]);
 
       const lockPath = join(dir, "Cargo.lock");
       const lock = readFileSync(lockPath, "utf8");
-      expect(lock).toContain('name = "gh-wait-domain"\nversion = "0.2.0"');
+      expect(lock).toContain('name = "gh-wait-domain"\nversion = "0.9.0"');
 
       // Mutate one workspace entry in Cargo.lock and confirm checkLockstep flags it.
       writeFileSync(
         lockPath,
         lock.replace(
-          'name = "gh-wait-domain"\nversion = "0.2.0"',
+          'name = "gh-wait-domain"\nversion = "0.9.0"',
           'name = "gh-wait-domain"\nversion = "0.1.0"',
         ),
         "utf8",
@@ -147,6 +147,7 @@ describe("monorepo lock-step versioning and shared schema package", () => {
   test("setLockstep updates single-quoted TOML version assignments in Cargo.toml", () => {
     const dir = copyPackageManifests();
     try {
+      setLockstep(dir, "0.1.0");
       const cargoPath = join(dir, "Cargo.toml");
       const singleQuoted = readFileSync(cargoPath, "utf8").replace(
         'version = "0.1.0"',
@@ -155,9 +156,9 @@ describe("monorepo lock-step versioning and shared schema package", () => {
       writeFileSync(cargoPath, singleQuoted, "utf8");
       expect(checkLockstep(dir)).toEqual([]);
 
-      setLockstep(dir, "0.2.0");
+      setLockstep(dir, "0.9.0");
       expect(checkLockstep(dir)).toEqual([]);
-      expect(readFileSync(cargoPath, "utf8")).toContain('version = "0.2.0"');
+      expect(readFileSync(cargoPath, "utf8")).toContain('version = "0.9.0"');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

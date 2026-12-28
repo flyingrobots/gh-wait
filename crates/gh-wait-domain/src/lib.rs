@@ -14,6 +14,7 @@ pub mod commit_wait;
 pub mod listen;
 pub mod run_wait;
 pub mod tag_wait;
+pub mod view;
 pub mod wait;
 
 pub use commit_wait::{

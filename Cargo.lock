@@ -265,6 +265,8 @@ name = "gh-wait-domain"
 version = "0.1.0"
 dependencies = [
  "gh-wait-schema",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

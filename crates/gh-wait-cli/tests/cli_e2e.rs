@@ -574,13 +574,27 @@ fn supports_version_schema_and_human_mode() {
         .output()
         .unwrap();
     assert_eq!(ver.status.code(), Some(0));
-    assert_eq!(String::from_utf8(ver.stdout).unwrap(), "gh-wait 0.1.0\n");
+    assert_eq!(
+        String::from_utf8(ver.stdout).unwrap(),
+        format!("gh-wait {}\n", env!("CARGO_PKG_VERSION"))
+    );
+
+    let startup_err = f.run(&[], "change");
+    assert_eq!(startup_err.status.code(), Some(3));
+    let startup_stderr = String::from_utf8(startup_err.stderr).unwrap();
+    let startup_record: Value = serde_json::from_str(startup_stderr.trim()).unwrap();
+    assert_eq!(startup_record["v"], env!("CARGO_PKG_VERSION"));
 
     let schema = f.run(&["--schema"], "change");
     assert_eq!(schema.status.code(), Some(0));
     let schema_recs = v.parse_and_validate(
         "--schema stdout",
         &String::from_utf8(schema.stdout).unwrap(),
+    );
+    assert!(
+        schema_recs
+            .iter()
+            .any(|r| r["event"] == "run" && r["v"] == env!("CARGO_PKG_VERSION"))
     );
     assert!(
         schema_recs

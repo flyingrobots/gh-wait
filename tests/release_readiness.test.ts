@@ -259,6 +259,88 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
     expect(releaseSection).toContain('--repo "${{ github.repository }}"');
   });
 
+  test("publish workflow keeps branch dispatches credentialless/dry-run-only and restricts every live publisher to release tags with environment approval", () => {
+    const workflow = readFileSync(
+      join(ROOT, ".github/workflows/publish.yml"),
+      "utf8",
+    );
+
+    const jobBlock = (name: string): string => {
+      const marker = `\n  ${name}:\n`;
+      const start = workflow.indexOf(marker);
+      expect(start).toBeGreaterThan(-1);
+      const rest = workflow.slice(start + marker.length);
+      const next = rest.search(/\n  [a-z0-9-]+:\n/);
+      return next === -1 ? rest : rest.slice(0, next);
+    };
+
+    // Top-level permissions must not grant OIDC or write access to dry-run jobs.
+    const preamble = workflow.slice(0, workflow.indexOf("\njobs:\n"));
+    expect(preamble).toContain("contents: read");
+    expect(preamble).not.toContain("id-token: write");
+    expect(preamble).not.toContain("contents: write");
+
+    // verify-version must fail fast when workflow_dispatch requests dry_run=false off a release tag.
+    const verifyVersion = jobBlock("verify-version");
+    expect(verifyVersion).toContain(
+      'if [[ "${RELEASE_REF}" != refs/tags/v* ]]',
+    );
+
+    // Dry-run jobs must run without credentials, OIDC tokens, or write scopes.
+    for (const jobName of [
+      "verify-crates",
+      "verify-npm",
+      "verify-jsr",
+      "verify-release",
+    ]) {
+      const block = jobBlock(jobName);
+      expect(block).toContain("needs.verify-version.outputs.dry_run == 'true'");
+      expect(block).not.toContain("secrets.");
+      expect(block).not.toContain("id-token: write");
+      expect(block).not.toContain("contents: write");
+    }
+
+    // Every live publisher must require a v* release tag and environment approval.
+    for (const jobName of [
+      "publish-crates",
+      "publish-npm",
+      "publish-jsr",
+      "publish-release",
+    ]) {
+      const block = jobBlock(jobName);
+      expect(block).toContain(
+        "needs.verify-version.outputs.dry_run == 'false'",
+      );
+      expect(block).toContain("github.ref_type == 'tag'");
+      expect(block).toContain("startsWith(github.ref, 'refs/tags/v')");
+      expect(block).toContain("environment: release");
+    }
+  });
+
+  test("native Rust binaries and Parley tool spec derive release version from Cargo package metadata rather than generated CLI constants", () => {
+    const cliMain = readFileSync(
+      join(ROOT, "crates/gh-wait-cli/src/main.rs"),
+      "utf8",
+    );
+    const viewMain = readFileSync(
+      join(ROOT, "crates/gh-wait-view/src/main.rs"),
+      "utf8",
+    );
+    const discovery = readFileSync(
+      join(ROOT, "crates/gh-wait-adapters/src/parley/discovery.rs"),
+      "utf8",
+    );
+
+    expect(cliMain).toContain('env!("CARGO_PKG_VERSION")');
+    expect(cliMain).not.toMatch(/\bVERSION\b/);
+
+    expect(viewMain).toContain('env!("CARGO_PKG_VERSION")');
+    expect(viewMain).not.toContain("CliAction::Version { version }");
+
+    expect(discovery).toContain('env!("CARGO_PKG_VERSION")');
+    expect(discovery).not.toContain("gh_wait_schema::VERSION");
+  });
+
   test("tag verification fails fast on mismatched tags or drifted Cargo.toml / jsr.json manifests", () => {
     const dir = copyReleaseManifests();
     try {

@@ -26,10 +26,11 @@ use gh_wait_domain::{
     CommitTarget, ParleyDiagnostic, ParleySinkPort, RunTarget, TagTarget, wait_commit, wait_pr,
     wait_run, wait_tag,
 };
-use gh_wait_schema::{CliAction, CliArgs, TOOL, VERSION, parse_cli};
+use gh_wait_schema::{CliAction, CliArgs, TOOL, parse_cli};
 use serde_json::{Value, json};
 
 const DECLARED_COMMANDS: &[&str] = &["checks", "review", "run", "commit", "tag"];
+const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 enum DispatchTarget {
     Pr(PrTarget),
@@ -56,7 +57,7 @@ async fn run() -> ExitCode {
     argv.extend(raw_args);
 
     if argv.len() == 2 && matches!(argv.get(1).map(String::as_str), Some("--version" | "-V")) {
-        return print_version(VERSION);
+        return print_version(PKG_VERSION);
     }
 
     let env_map: BTreeMap<String, String> = env::vars().collect();
@@ -104,7 +105,7 @@ async fn run() -> ExitCode {
 
     let parsed = match parse_and_validate_command(&command_name, &flags.command_args) {
         Ok(Some(cmd)) => cmd,
-        Ok(None) => return print_version(VERSION),
+        Ok(None) => return print_version(PKG_VERSION),
         Err(message) => {
             return fail_startup(
                 "startup.arguments_invalid",
@@ -344,7 +345,7 @@ fn fail_startup(
     let failure = emit_startup_failure(
         &StartupFailureRequest {
             tool_name: TOOL,
-            tool_version: VERSION,
+            tool_version: PKG_VERSION,
             code,
             problem,
             remedy,

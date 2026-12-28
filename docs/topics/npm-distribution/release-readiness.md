@@ -3,7 +3,7 @@ title: Multi-registry release readiness report (v0.1.0 candidate)
 summary: Verified lock-step release identity, multi-registry dependency order, dry-run gates, provenance, and partial-release forward recovery across crates.io, npm, JSR, and GitHub Releases.
 type: reference
 created: 2026-12-21T21:49:00Z
-updated: 2026-12-28T06:00:00-08:00
+updated: 2026-12-28T06:35:00-08:00
 visibility: public
 authors:
   - James Ross
@@ -12,7 +12,7 @@ authors:
 
 # Multi-registry release readiness (`0.1.0` candidate)
 
-No packages, crates, or tags are published automatically on `main`. Live publication remains gated on an explicit `vX.Y.Z` release tag (or an explicit `workflow_dispatch` with `dry_run: false`).
+No packages, crates, or tags are published automatically on `main`. Live publication remains gated on an explicit `refs/tags/v*` release tag and the `release` GitHub Environment approval gate, while branch `workflow_dispatch` runs remain credentialless and dry-run-only.
 
 ## Release identity and lock-step contract
 
@@ -35,10 +35,10 @@ Publish artifacts in the strict dependency order shown in Table 2 so every downs
 | Stage | Target channel | Ordered artifacts or targets | Publication condition |
 | --- | --- | --- | --- |
 | 1 | GitHub Release binaries (`build-binaries`) | `x86_64-unknown-linux-gnu` (`ubuntu-latest`), `aarch64-apple-darwin` (`macos-14`), `x86_64-apple-darwin` (`macos-14`) built with `cargo build --release --locked`, `--remap-path-prefix`, symbol stripping, and `SHA256SUMS.txt` | Always built in dry-run and live tag runs. |
-| 2 | `crates.io` (`publish-crates`) | `gh-wait-schema`, `gh-wait-domain`, `gh-wait-adapters`, `gh-wait`, `gh-wait-view` | Dry-run packages all five; live publish runs only when `dry_run == false`. |
-| 3 | `npm` (`publish-npm`) | `@flyingrobots/gh-wait-schema`, `@flyingrobots/gh-wait`, `@flyingrobots/gh-wait-view` (`--provenance --access public`) | Dry-run packs/checks; live publish runs only when `dry_run == false`. |
-| 4 | `JSR` (`publish-jsr`) | `@flyingrobots/gh-wait-schema`, `@flyingrobots/gh-wait`, `@flyingrobots/gh-wait-view` (OIDC `id-token: write`) | Dry-run validates; live publish runs only when `dry_run == false`. |
-| 5 | GitHub Release (`publish-release`) | Verified platform archives and `SHA256SUMS.txt` | Runs only when `dry_run == false` on `refs/tags/v*`. |
+| 2 | `crates.io` (`verify-crates` / `publish-crates`) | `gh-wait-schema`, `gh-wait-domain`, `gh-wait-adapters`, `gh-wait`, `gh-wait-view` | Credentialless `verify-crates` runs when `dry_run == true`; live `publish-crates` requires `dry_run == false`, `refs/tags/v*`, and `environment: release`. |
+| 3 | `npm` (`verify-npm` / `publish-npm`) | `@flyingrobots/gh-wait-schema`, `@flyingrobots/gh-wait`, `@flyingrobots/gh-wait-view` (`--provenance --access public`) | Credentialless `verify-npm` builds and inspects tarballs when `dry_run == true`; live `publish-npm` requires `dry_run == false`, `refs/tags/v*`, and `environment: release`. |
+| 4 | `JSR` (`verify-jsr` / `publish-jsr`) | `@flyingrobots/gh-wait-schema`, `@flyingrobots/gh-wait`, `@flyingrobots/gh-wait-view` (OIDC `id-token: write`) | Credentialless `verify-jsr` runs `--dry-run` when `dry_run == true`; live `publish-jsr` requires `dry_run == false`, `refs/tags/v*`, and `environment: release`. |
+| 5 | GitHub Release (`verify-release` / `publish-release`) | Verified platform archives and `SHA256SUMS.txt` | Credentialless `verify-release` checks checksums when `dry_run == true`; live `publish-release` requires `dry_run == false`, `refs/tags/v*`, and `environment: release`. |
 
 _Table 2. Multi-registry release cohorts and strict intra-channel publish order. Every live upload remains blocked while `dry_run` is `true`._
 

@@ -103,8 +103,9 @@ fn cli_version_prints_version_and_exits_zero() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
-    assert!(
-        stdout.trim().starts_with("gh-wait-view "),
+    assert_eq!(
+        stdout,
+        format!("gh-wait-view {}\n", env!("CARGO_PKG_VERSION")),
         "unexpected --version stdout: {stdout:?}"
     );
 }

@@ -5,65 +5,94 @@ description: Wait on a GitHub pull request's CI checks or bot review with gh-wai
 
 # gh-wait
 
-`gh-wait` waits on one pinned commit of one pull request and ends with one outcome and one exit status. It listens for GitHub events and re-reads the pull request after each one, so it costs nothing while idle and never reports on a commit you did not name. Reach for it every time you would otherwise loop on `gh pr checks`, `gh run watch` or `sleep`.
+`gh-wait` waits on one pinned commit of one pull request and ends with one outcome and one exit status. It listens for GitHub events and re-reads the pull request after each one, so it costs nothing while idle and never reports on a commit you did not name. Reach for it every time you would otherwise loop on `gh pr checks`, `gh run watch`, or `sleep`.
 
 ## Before the first wait
 
-Run `command -v gh-wait`. If it prints nothing, gh-wait is not installed. Install it with Rust/Cargo and Git available:
+Run `command -v gh-wait` to verify installation. If it prints nothing, install the standalone Rust binaries from a local checkout with Rust/Cargo and Git available using the runnable commands in Listing 1.
 
 ```sh
 git clone https://github.com/flyingrobots/gh-wait.git
 cd gh-wait && ./install.sh
 ```
 
-Or install the standalone binary directly with Cargo:
+_Listing 1. Runnable source installation of standalone `gh-wait` and `gh-wait-view` binaries. The installer builds into `~/.gh-wait/bin` and symlinks into `~/.local/bin`._
+
+Alternatively, install the standalone binary directly from `crates.io` using the runnable command in Listing 2.
 
 ```sh
 cargo install gh-wait
 ```
 
-The installer builds standalone Rust binaries into `~/.gh-wait/bin` and links them from `~/.local/bin`; if that directory is not on `PATH`, it prints the `export` line to add. `gh` must be authenticated with read access, and `gh event listen --help` must work (it is a preview command of the GitHub CLI).
+_Listing 2. Runnable Cargo installation of `gh-wait`. Confirm `~/.cargo/bin` or `~/.local/bin` is on `PATH`._
+
+Before running a live wait, confirm `gh auth status` succeeds with read access and `gh event listen --help` works (it is a preview command of the GitHub CLI).
 
 ## Pin the commit
 
-Every wait names the full 40-digit head SHA with `--head`. Read it once, right before waiting:
+Every wait names the full 40-digit head SHA with `--head`. Read it once right before waiting using the illustrative command in Listing 3.
 
 ```sh
-head=$(gh pr view 12 --repo OWNER/REPO --json headRefOid -q .headRefOid)
+REPO="${REPO:?set REPO to owner/repo}"
+PR_NUM="${PR_NUM:?set PR_NUM to the pull request number}"
+
+head=$(gh pr view "$PR_NUM" --repo "$REPO" --json headRefOid -q .headRefOid)
 ```
 
-The pin is the point: if anyone pushes, the wait ends `superseded` rather than reporting on code you did not push. After your own push, read the SHA again and start a new wait.
+_Listing 3. Illustrative commit-SHA lookup before waiting. Pinning the SHA ensures `gh-wait` exits `superseded` (`5`) if another commit lands mid-wait._
+
+After pushing a new commit yourself, read the SHA again and start a new wait.
 
 ## Wait for checks
 
+Start a commit-pinned check wait with one `--expect` flag per required check using the illustrative command in Listing 4.
+
 ```sh
-gh-wait checks https://github.com/OWNER/REPO/pull/12 --head "$head" \
+PR_URL="${PR_URL:?set PR_URL to https://github.com/owner/repo/pull/N}"
+HEAD_SHA="${HEAD_SHA:?set HEAD_SHA to the 40-hex commit SHA}"
+
+gh-wait checks "$PR_URL" --head "$HEAD_SHA" \
   --expect "Type check, format and tests" --expect "Dependency policy" --timeout 1800
 ```
 
-Name every check that must pass with one `--expect` each. Right after a push GitHub may report only a fast check, such as a review bot that skips at once, before the CI workflows have registered theirs. Without `--expect`, gh-wait decides on that partial set: `no_success` when the lone check skipped, or `passed` when it succeeded, about a CI run that has not started. A named check that has not reported yet counts as pending, so the wait stays open until it appears and finishes. Names match the check-run name or status context exactly, including case. Find them on a commit where CI already ran (`gh pr checks 12 --repo OWNER/REPO`), from the job `name:` fields in `.github/workflows/`, or from branch protection. A misspelled name never reports, and the wait ends in `timeout`.
+_Listing 4. Illustrative commit-pinned check wait with `--expect` coverage. Unreported expected checks stay pending so fast bot checks cannot close the wait early._
+
+Name every check that must pass with one `--expect` each. Right after a push GitHub may report only a fast check, such as a review bot that skips at once, before CI workflows register theirs; without `--expect`, `gh-wait` decides on that partial set (`no_success` when the lone check skipped, or `passed` when it succeeded). Names match the check-run name or status context exactly, including case; find them from `gh pr checks`, job `name:` fields in `.github/workflows/`, or branch protection. A misspelled name never reports and ends in `timeout`.
 
 ## Wait for a review
 
-```sh
-gh-wait review https://github.com/OWNER/REPO/pull/12 --head "$head" --by coderabbitai --timeout 1800
-```
-
-`--by` must be the login of the account that actually reviews this repository. Read it from the pull request's earlier reviews before waiting:
+Wait for a specific reviewer account on the pinned commit using the illustrative command in Listing 5.
 
 ```sh
-gh pr view 12 --repo OWNER/REPO --json reviews -q '.reviews[].author.login' | sort -u
+PR_URL="${PR_URL:?set PR_URL to https://github.com/owner/repo/pull/N}"
+HEAD_SHA="${HEAD_SHA:?set HEAD_SHA to the 40-hex commit SHA}"
+REVIEWER="${REVIEWER:?set REVIEWER to the exact GitHub reviewer login}"
+
+gh-wait review "$PR_URL" --head "$HEAD_SHA" --by "$REVIEWER" --timeout 1800
 ```
 
-Use the login as that prints it; gh-wait ignores case when matching, but every other character must match. A guessed login, or a bot that does not review this repository, never matches, and the wait only ends at `timeout`. Only a review submitted on the pinned commit counts; a review of an earlier commit does not. A review that requests changes still ends the wait as `reviewed`: read the review itself to learn the verdict.
+_Listing 5. Illustrative commit-pinned review wait. Only reviews submitted on the pinned commit satisfy the wait._
+
+`--by` must match the exact login of the account that reviews this repository. Read existing reviewer logins from earlier pull request reviews using the illustrative command in Listing 6.
+
+```sh
+REPO="${REPO:?set REPO to owner/repo}"
+PR_NUM="${PR_NUM:?set PR_NUM to the pull request number}"
+
+gh pr view "$PR_NUM" --repo "$REPO" --json reviews -q '.reviews[].author.login' | sort -u
+```
+
+_Listing 6. Illustrative reviewer login discovery. `gh-wait` matches logins case-insensitively, while every other character must match exactly._
+
+A guessed login never matches and waits until `timeout`. A review requesting changes still ends the wait as `reviewed`; read the review body to learn the verdict.
 
 ## Run it in the background
 
-A wait can last many minutes. Start gh-wait as a background command and wait for its completion notification; do not poll its output or re-run it on a timer. Its exit status is the answer. In JSON output the terminal observation is the last record with `"event": "result"`; an `end` record follows it. With `--human`, the terminal observation is the last result line; on a non-zero exit an `end: status N; receipt at …` line follows it.
+A wait can last many minutes. Start `gh-wait` as a background command and wait for its completion notification; never poll its output or re-run it on a timer. Its exit status is the answer: in JSON output the terminal observation is the last record with `"event": "result"` followed by `end`; with `--human`, the terminal observation is the last result line followed by `end: status N; receipt at ...` on non-zero exit.
 
 ## Read the result
 
-Output is JSON Lines by default, one record per observation, with schema `gh-wait.snapshot` on `result` records; parse those in scripts. Add `--human` for one readable line per observation, such as `https://github.com/OWNER/REPO/pull/12  a5d53236  passed  (observed 2, pending 0)`. `observed` counts reported checks (or reviews), and `pending` counts unfinished checks plus `--expect` names not yet reported.
+Output is JSON Lines by default, one record per observation, with schema `gh-wait.snapshot` on `result` records; parse those in scripts. Add `--human` for one readable line per observation, such as `https://github.com/example/widgets/pull/12  a5d53236  passed  (observed 2, pending 0)`, where `observed` counts reported checks or reviews and `pending` counts unfinished checks plus `--expect` names not yet reported. Table 1 maps every exit status to its outcome and next step.
 
 | Exit | Outcome | What to do |
 | --- | --- | --- |
@@ -78,4 +107,6 @@ Output is JSON Lines by default, one record per observation, with schema `gh-wai
 | 9 | `disconnected` | The event listener ended with work still pending. Wait again. |
 | 130 | `interrupted` | Someone stopped the wait. |
 
-`--timeout` takes 1 to 86400 seconds and defaults to 1800. Sleep counts against it, and at the deadline gh-wait makes one final read, so a check that passed while the machine slept is still reported as `passed`. No exit status grants merge authority: exit 0 says what GitHub reported, not that branch protection is satisfied.
+_Table 1. Exit statuses and outcomes emitted by `gh-wait`. No exit status grants merge authority; exit `0` reports only what GitHub returned._
+
+`--timeout` takes `1` to `86400` seconds and defaults to `1800`. Machine sleep counts against the deadline, and at timeout `gh-wait` performs one final read so a check that passed during sleep still reports `passed`.

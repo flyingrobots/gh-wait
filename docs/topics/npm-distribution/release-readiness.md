@@ -3,70 +3,95 @@ title: Multi-registry release readiness report (v0.1.0 candidate)
 summary: Verified lock-step release identity, multi-registry dependency order, dry-run gates, provenance, and partial-release forward recovery across crates.io, npm, JSR, and GitHub Releases.
 type: reference
 created: 2026-12-21T21:49:00Z
+updated: 2026-12-28T06:00:00-08:00
 visibility: public
+authors:
+  - James Ross
+  - Antigravity
 ---
 
 # Multi-registry release readiness (`0.1.0` candidate)
 
-**No packages, crates, or tags are published automatically on `main`.** Live publication remains gated on an explicit `vX.Y.Z` release tag (or an explicit `workflow_dispatch` with `dry_run: false`).
+No packages, crates, or tags are published automatically on `main`. Live publication remains gated on an explicit `vX.Y.Z` release tag (or an explicit `workflow_dispatch` with `dry_run: false`).
 
-## Release identity & lock-step contract
+## Release identity and lock-step contract
 
-- **Lock-step version**: `0.1.0` enforced across `package.json`, all three `packages/*/package.json`, all three `packages/*/jsr.json`, `Cargo.toml` (`[workspace.package]` and `[workspace.dependencies]`), and `Cargo.lock` by `bun run versions:check`.
-- **Tag verification gate**: `.github/workflows/publish.yml` runs `bun run versions:check` and `bun run scripts/versions.ts --check-tag "${RELEASE_TAG}"` inside `verify-version` before any build or publish job starts. Any tag or manifest mismatch fails fast with zero side effects.
-- **Workspace root (`gh-wait-monorepo`)**: `"private": true`, never packed or published.
+Table 1 records the lock-step version invariants enforced before any release artifact is built or uploaded.
+
+| Invariant | Enforcement mechanism |
+| --- | --- |
+| Lock-step version (`0.1.0`) | Verified across `package.json`, all three `packages/*/package.json`, all three `packages/*/jsr.json`, `Cargo.toml` (`[workspace.package]` and `[workspace.dependencies]`), and `Cargo.lock` by `bun run versions:check`. |
+| Tag verification gate | `.github/workflows/publish.yml` runs `bun run versions:check` and `bun run scripts/versions.ts --check-tag "${RELEASE_TAG}"` inside `verify-version` before any build or publish job starts, failing fast with zero side effects on any mismatch. |
+| Private workspace root | `gh-wait-monorepo` declares `"private": true` and is never packed or published. |
+
+_Table 1. Lock-step release identity gates enforced prior to multi-registry publication. Drift in any manifest stops the workflow before touching any registry._
+
+All four release channels consume the exact same validated version tag.
 
 ### Ordered release cohorts
 
-1. **GitHub Release binary matrix (`build-binaries`)**:
-   - `x86_64-unknown-linux-gnu` (`ubuntu-latest`)
-   - `aarch64-apple-darwin` (`macos-14`)
-   - `x86_64-apple-darwin` (`macos-14`)
-   - Built with `cargo build --release --locked`, `--remap-path-prefix`, and symbol stripping; packaged with `SHA256SUMS.txt`.
-2. **`crates.io` (`publish-crates`, strict dependency order)**:
-   1. `gh-wait-schema`
-   2. `gh-wait-domain`
-   3. `gh-wait-adapters`
-   4. `gh-wait`
-   5. `gh-wait-view`
-3. **`npm` (`publish-npm`, strict dependency order with `--provenance --access public`)**:
-   1. `@flyingrobots/gh-wait-schema`
-   2. `@flyingrobots/gh-wait`
-   3. `@flyingrobots/gh-wait-view`
-4. **`JSR` (`publish-jsr`, strict dependency order via OIDC `id-token: write`)**:
-   1. `@flyingrobots/gh-wait-schema`
-   2. `@flyingrobots/gh-wait`
-   3. `@flyingrobots/gh-wait-view`
-5. **GitHub Release (`publish-release`)**:
-   - Verifies `SHA256SUMS.txt` and attaches the platform archives only when `dry_run == false` on a `refs/tags/v*` event.
+Publish artifacts in the strict dependency order shown in Table 2 so every downstream crate or package resolves its freshly published upstream dependency.
+
+| Stage | Target channel | Ordered artifacts or targets | Publication condition |
+| --- | --- | --- | --- |
+| 1 | GitHub Release binaries (`build-binaries`) | `x86_64-unknown-linux-gnu` (`ubuntu-latest`), `aarch64-apple-darwin` (`macos-14`), `x86_64-apple-darwin` (`macos-14`) built with `cargo build --release --locked`, `--remap-path-prefix`, symbol stripping, and `SHA256SUMS.txt` | Always built in dry-run and live tag runs. |
+| 2 | `crates.io` (`publish-crates`) | `gh-wait-schema`, `gh-wait-domain`, `gh-wait-adapters`, `gh-wait`, `gh-wait-view` | Dry-run packages all five; live publish runs only when `dry_run == false`. |
+| 3 | `npm` (`publish-npm`) | `@flyingrobots/gh-wait-schema`, `@flyingrobots/gh-wait`, `@flyingrobots/gh-wait-view` (`--provenance --access public`) | Dry-run packs/checks; live publish runs only when `dry_run == false`. |
+| 4 | `JSR` (`publish-jsr`) | `@flyingrobots/gh-wait-schema`, `@flyingrobots/gh-wait`, `@flyingrobots/gh-wait-view` (OIDC `id-token: write`) | Dry-run validates; live publish runs only when `dry_run == false`. |
+| 5 | GitHub Release (`publish-release`) | Verified platform archives and `SHA256SUMS.txt` | Runs only when `dry_run == false` on `refs/tags/v*`. |
+
+_Table 2. Multi-registry release cohorts and strict intra-channel publish order. Every live upload remains blocked while `dry_run` is `true`._
+
+Run a `workflow_dispatch` dry run before pushing any release tag to confirm all four channels pass end to end.
 
 ## Verification gates
 
-- **Unified CI (`.github/workflows/ci.yml`)**:
-  - `verify`: installs pinned Bun, Node 22, and pinned Rust (`rust-toolchain.toml`), runs `bun run versions:check`, `bun run check`, `bun run lint`, `bun run build`, `npx --yes jsr publish --dry-run` for all three scoped packages, `bash -n install.sh` + `shellcheck install.sh`, and `bun test`.
-  - `generate`: runs hermetic Wesley codegen parity via `bun run generate:check`.
-  - `rust-verify`: runs `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --all-features --locked`, and `cargo package --workspace --locked`.
-- **Release readiness suite (`tests/release_readiness.test.ts`)**:
-  - Asserts CI and publish workflow invariants (`dry_run` default `true`, `id-token: write`, lock-step tag verification, binary matrix, and exact dependency order across `crates.io`, `npm`, and `JSR`).
-  - Verifies `npm publish --dry-run --ignore-scripts`, `npx --yes jsr publish --dry-run`, and `cargo package --workspace --locked`.
-  - Models a partial npm publish failure, proves same-version retry collision (`EPUBLISHCONFLICT`), exercises forward recovery via `setLockstep` + `checkLockstep` + `checkTagMatch` across the full successor cohort, and records offline orphan advisories without contacting any registry.
+Table 3 maps each automated CI job and local readiness test to the release contract it proves.
 
-## Partial-release recovery & rollback
+| Gate | Location | Checks executed |
+| --- | --- | --- |
+| Unified TypeScript and installer CI | `.github/workflows/ci.yml` (`verify`) | Installs pinned Bun, Node.js 22, and pinned Rust (`rust-toolchain.toml`), then runs `bun run versions:check`, `bun run build`, `bun run check`, `bun run lint`, `npx --yes jsr publish --dry-run` for all three scoped packages, `bash -n install.sh`, `shellcheck install.sh`, and `bun test`. |
+| Hermetic schema generation CI | `.github/workflows/ci.yml` (`generate`) | Executes `bun run generate:check` inside Docker (`--network=none`) to prove zero schema, TS, or Rust drift. |
+| Unified Rust CI | `.github/workflows/ci.yml` (`rust-verify`) | Runs `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --all-features --locked`, and `cargo package --workspace --locked`. |
+| Release readiness test suite | `tests/release_readiness.test.ts` | Verifies CI and publish workflow invariants (`dry_run` default `true`, `id-token: write`, lock-step tag gate, binary matrix, ordered cohorts), runs real `npm publish --dry-run`, `npx --yes jsr publish --dry-run`, and `cargo package --workspace --locked`, and models partial-release forward recovery offline. |
 
-`crates.io`, `npm`, and `JSR` treat published `(package, version)` tuples as immutable — re-running a failed release at the same version collides with the already-published artifact (`EPUBLISHCONFLICT` on npm, version-already-exists on `crates.io` and `JSR`).
+_Table 3. Automated CI and release-readiness gates. All four gates must pass on `main` before tagging a release._
 
-1. **Partial publish** (for example, `@flyingrobots/gh-wait-schema@0.1.0` succeeded on npm, or `gh-wait-schema@0.1.0` succeeded on `crates.io`, and a downstream package failed):
-   - Do **not** retry the same version or attempt to overwrite published artifacts.
-   - Fix the root cause on `main`.
-   - Bump every manifest across Cargo, npm, and JSR in lock-step:
-     ```sh
-     bun run versions:set 0.1.1
-     bun run versions:check
-     ```
-   - Verify CI is green, run `workflow_dispatch` with `dry_run: true`, then tag and push `v0.1.1` to publish the complete ordered successor cohort.
-   - Issue orphan advisories for only the packages that landed in the incomplete `0.1.0` cohort:
-     - **npm**: `npm deprecate @flyingrobots/<pkg>@0.1.0 "Incomplete lock-step release; use 0.1.1"`
-     - **crates.io**: `cargo yank --version 0.1.0 <crate>`
-     - **JSR**: record the superseded version in the release notes / JSR advisory.
-2. **Post-publish defect / rollback**:
-   - Prefer a forward patch release (`bun run versions:set 0.1.1` + `v0.1.1`) and deprecate/yank the defective `0.1.0` artifacts with a clear advisory pointing to `0.1.1`.
+Keep local checks green before pushing so CI confirms parity on the first pass.
+
+## Partial-release recovery and rollback
+
+`crates.io`, `npm`, and `JSR` treat published `(package, version)` tuples as immutable; re-running a failed release at the same version collides with the already-published artifact (`EPUBLISHCONFLICT` on npm, version-already-exists on `crates.io` and `JSR`). Recover by publishing a complete lock-step successor version rather than retrying the broken version.
+
+1. Fix the root cause on `main` without attempting to overwrite already-published artifacts.
+2. Bump every manifest across Cargo, npm, and JSR in lock-step using the runnable commands in Listing 1.
+
+```sh
+NEXT_VERSION="${NEXT_VERSION:?set NEXT_VERSION to the successor semver, e.g. 0.1.1}"
+
+bun run versions:set "$NEXT_VERSION"
+bun run versions:check
+```
+
+_Listing 1. Runnable lock-step version bump and verification for forward recovery. `versions:check` exits non-zero if any Cargo, npm, or JSR manifest drifts._
+
+3. Verify CI is green, run `workflow_dispatch` with `dry_run: true`, then tag and push `v${NEXT_VERSION}` to publish the complete ordered successor cohort.
+
+> [!WARNING]
+> Deprecating on npm or yanking on `crates.io` mutates public registry metadata for the specified version and cannot unpublish already-downloaded packages. Requires publish permissions for `@flyingrobots` on npm and crate owner permissions on `crates.io`. Run these commands only for packages that actually landed in the incomplete cohort, verify target names first, and confirm the successor version is live before issuing advisories.
+
+4. Issue orphan advisories for only the packages that landed in the incomplete `0.1.0` cohort using the illustrative commands in Listing 2, and record the superseded version in the GitHub Release notes and JSR advisory.
+
+```sh
+BAD_VERSION="0.1.0"
+GOOD_VERSION="0.1.1"
+NPM_PKG="${NPM_PKG:?set NPM_PKG to the published package name, e.g. @flyingrobots/gh-wait-schema}"
+CRATE_NAME="${CRATE_NAME:?set CRATE_NAME to the published crate name, e.g. gh-wait-schema}"
+
+npm deprecate "${NPM_PKG}@${BAD_VERSION}" "Incomplete lock-step release; use ${GOOD_VERSION}"
+cargo yank --version "$BAD_VERSION" "$CRATE_NAME"
+```
+
+_Listing 2. Illustrative orphan-advisory commands for a partial release. Substitute only the packages and crates that succeeded in the incomplete run._
+
+For a post-publish defect, apply the same forward-patch procedure: ship `v0.1.1` across all channels and deprecate or yank the defective `0.1.0` artifacts with a clear pointer to `0.1.1`.

@@ -1,10 +1,14 @@
 ---
 title: ADR-0001 — Rust Parley-vous writer strategy
 summary: Record Option B (minimal schema-validated Parley-vous writer adapter behind ParleySinkPort) to unblock crates.io publication while preserving wire-format parity.
-type: reference
-status: proposed
+type: decision
+status: draft
 created: 2026-12-28T07:35:00Z
+updated: 2026-12-28T06:00:00-08:00
 visibility: public
+authors:
+  - James Ross
+  - Antigravity
 ---
 
 # ADR-0001: Rust Parley-vous writer strategy
@@ -28,16 +32,24 @@ Inspection of the upstream `flyingrobots/parley-vous` Rust workspace shows why a
 
 ## Considered options
 
+Table 1 compares the two viable implementation paths for Parley-vous wire emission in Rust.
+
 | Option                | Summary                                                                                                               | Pros                                                                                                                                                      | Cons                                                                                                                                                                                                 |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Option A**          | Depend on an upstream Rust `parley-vous` crate (`crates.io` or git-pinned)                                            | Zero protocol duplication once published and stable                                                                                                       | Blocked today (`version = "0.0.0"`, `publish = false`, not on `crates.io`); git dependency blocks `crates.io` publication (`#55`); couples MSRV to upstream `rust-version = "1.100"`                 |
 | **Option B (Chosen)** | Implement a minimal, schema-validated Parley-vous writer adapter in `crates/gh-wait-adapters` behind `ParleySinkPort` | Unblocks `#45`, `#46`, and `crates.io` publication immediately with zero non-`crates.io` dependencies; full control over wire parity and native redaction | Maintains ~300–500 LOC of Parley-vous framing, receipt/history retention, and redaction in Rust; wire-format drift risk mitigated by `jsonschema` tests and [replay.ts](../../experiments/replay.ts) |
 
+_Table 1. Comparison of Option A (upstream crate) and Option B (adapter-owned writer). Option B unblocks `crates.io` publication immediately while isolating replacement behind `ParleySinkPort`._
+
+Option B is chosen because `crates.io` prohibits unpublished git dependencies and `ParleySinkPort` makes later migration to Option A a localized swap.
+
 ## Pinned versions and schemas
 
-The Rust writer targets exact wire-format parity with the following pinned artifacts.
+The Rust writer targets exact wire-format parity with the pinned toolchain and schema artifacts in Tables 2 and 3.
 
 ### Toolchain and protocol reference pins
+
+Table 2 pins the exact upstream references used to verify wire parity.
 
 | Artifact                                | Pin                                                                                                          | Source                                                                                                   |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
@@ -48,9 +60,13 @@ The Rust writer targets exact wire-format parity with the following pinned artif
 | Snapshot GraphQL SDL                    | `spec/gh-wait.graphql` (SHA-256 `be31c2a68c2c7db7327ce82055edbf2518bd3295c9d1ddb0dcc86ab694c7459d`)          | [manifest.json](../../packages/gh-wait-schema/schemas/manifest.json)                                     |
 | Rust JSON Schema validator (tests only) | `jsonschema` (Draft 2020-12, `crates.io` release in `[dev-dependencies]` of `crates/gh-wait-adapters`)       | Test-time validation only; no runtime schema engine required                                             |
 
+_Table 2. Pinned upstream protocol, secret-shape, and codegen references. Every test fixture in `crates/gh-wait-adapters` traces back to these digests._
+
+Pinning these commits prevents silent drift while the upstream Rust crate matures.
+
 ### Emitted schema pins
 
-All schemas use JSON Schema Draft 2020-12.
+All emitted records validate against JSON Schema Draft 2020-12 using the pinned SHA-256 digests in Table 3.
 
 | `_schema.id`                 | `_schema.version` | `event`          | Stream routing                                      | Pinned SHA-256                                                                                                                                                          |
 | ---------------------------- | ----------------- | ---------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -66,7 +82,10 @@ All schemas use JSON Schema Draft 2020-12.
 | `parley-vous.command`        | `1.0.0`           | `command`        | stdout, receipt (+ history) (`--schema` / `--help`) | `8fcec4dc2a098f23fa2e8318669499472dd02668cbc3eb1ca11c97cfeb9b856d`                                                                                                      |
 | `parley-vous.schema`         | `1.0.0`           | `schema`         | stdout, receipt (+ history) (`--schema` / `--help`) | `ed25461adb50a407ea7179d087f7821e55537f41e18460aeef74fb5834befc7f`                                                                                                      |
 
-> **Note:** Legacy `gh-wait.snapshot` `1.0.0` ([wait.json](../../schemas/wait.json)) remains readable by [replay.ts](../../experiments/replay.ts) for historical fixtures. The Rust writer emits `gh-wait.snapshot` `1.1.0` exclusively.
+_Table 3. Pinned Draft 2020-12 JSON Schemas validated in `gh-wait-adapters` integration tests. Every emitted line matches its exact schema ID, version, and stream routing._
+
+> [!NOTE]
+> Legacy `gh-wait.snapshot` `1.0.0` ([wait.json](../../schemas/wait.json)) remains readable by [replay.ts](../../experiments/replay.ts) for historical fixtures. The Rust writer emits `gh-wait.snapshot` `1.1.0` exclusively.
 
 ## `ParleySinkPort` contract surface
 
@@ -119,6 +138,10 @@ pub trait ParleySinkPort {
     fn end(&mut self, exit_code: u8) -> u8;
 }
 ```
+
+_Listing 1. Illustrative `ParleySinkPort` contract surface in `crates/gh-wait-domain/src/ports.rs`. Keeping envelope fields and IO inside the adapter preserves a pure domain core._
+
+All wait orchestrators emit domain payloads exclusively through this three-method port.
 
 ### Responsibilities owned by the adapter (outside `ParleySinkPort`)
 
@@ -187,6 +210,8 @@ Even when a credential originates from a `gh` subprocess error or stderr payload
 | `http.bearer_token`       | `\bBearer\s+[A-Za-z0-9._~+/=-]{20,}`                                               | ASCII `(?-u:\b)` + ECMAScript whitespace `(c.is_whitespace() && c != '\u{85}') \|\| c == '\u{feff}'` + maximal token |
 | `npm.token`               | `\bnpm_[A-Za-z0-9]{36}\b`                                                          | ASCII word boundaries `(?-u:\b)npm_[A-Za-z0-9]{36}(?-u:\b)`                                                          |
 | `stripe.live_key`         | `\b(?:sk\|rk)_live_[0-9A-Za-z]{10,}\b`                                             | ASCII word boundaries `(?-u:\b)(?:sk\|rk)_live_[0-9A-Za-z]{10,}(?-u:\b)` (compute maximal JS span)                   |
+
+_Table 4. Pinned `@flyingrobots/secret-shapes@0.1.0` credential shapes and linear-time Rust scanning rules. Overlap-safe prefix scanning matches JS regex spans without backtracking._
 
 Do **not** implement `google.api_key` or `jwt` with non-overlapping `regex::find_iter` plus a post-match trailing-byte filter: on overlapping strings such as `"AIza" + "0".repeat(25) + "-" + "AIza" + "1".repeat(35)`, a rejected match from `0..39` skips past the valid key starting at byte `30`. Scanning every candidate prefix occurrence (matching `parley-vous-core`'s `shapes.rs` approach, with exact ECMAScript whitespace `(c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'` for `http.bearer_token` and maximal JS-regex spans for variable-length patterns `jwt`, `http.bearer_token`, `slack.token`, and `stripe.live_key`) avoids backtracking engines (`fancy-regex`), stays linear-time, and preserves exact parity with `@flyingrobots/secret-shapes@0.1.0`. Matched spans are replaced with `[redacted]`, emit a corresponding `parley-vous.redaction@1.0.0` receipt event, and set `end.redacted = true`.
 

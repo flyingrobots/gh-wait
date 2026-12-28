@@ -1,43 +1,67 @@
+---
+title: gh-wait crate
+summary: Usage and installation reference for the standalone native Rust gh-wait CLI binary.
+type: reference
+created: 2026-12-28T04:00:00-08:00
+updated: 2026-12-28T06:00:00-08:00
+visibility: public
+authors:
+  - James Ross
+  - Antigravity
+---
+
 # `gh-wait`
 
-Event-driven, commit-pinned waiter for GitHub pull request checks and reviews,
-plus polling waiters for Actions runs, commit statuses, and git tags.
+`gh-wait` is an event-driven, commit-pinned CLI waiter for GitHub pull request checks and reviews, plus polling waiters for GitHub Actions runs, commit statuses, and git tags. Output is schema-validated Parley-vous NDJSON by default, with `--human` for single-line terminal summaries.
 
 ## Install
+
+Install the standalone native binary from `crates.io` with the runnable command in Listing 1. Live runs require the GitHub CLI (`gh`) authenticated with read access; pull request waiters also require `gh event listen`.
 
 ```sh
 cargo install gh-wait
 ```
 
-Requires the GitHub CLI (`gh`) authenticated with read access; PR waiters also
-require `gh event listen`.
+_Listing 1. Runnable Cargo installation of the `gh-wait` binary. No Node.js or Bun runtime is required._
+
+Verify installation with `gh-wait --version` and `gh auth status` before running live waits.
 
 ## Usage
 
-Wait for CI checks on a pinned commit:
+Wait for pull request CI checks on a pinned commit using the illustrative command in Listing 2.
 
 ```sh
-gh-wait checks https://github.com/OWNER/REPO/pull/123 \
-  --head <40-hex-sha> \
+HEAD_SHA="${HEAD_SHA:?set HEAD_SHA to a 40-hex commit SHA}"
+
+gh-wait checks https://github.com/example/widgets/pull/123 \
+  --head "$HEAD_SHA" \
   --expect "CI gate"
 ```
 
-Wait for a reviewer on a pinned commit:
+_Listing 2. Illustrative pull request check wait. Passing `--expect` prevents fast bot checks from closing the wait before slow CI jobs register._
+
+Wait for a specific reviewer on a pinned commit using the illustrative command in Listing 3.
 
 ```sh
-gh-wait review https://github.com/OWNER/REPO/pull/123 \
-  --head <40-hex-sha> \
+HEAD_SHA="${HEAD_SHA:?set HEAD_SHA to a 40-hex commit SHA}"
+
+gh-wait review https://github.com/example/widgets/pull/123 \
+  --head "$HEAD_SHA" \
   --by "coderabbitai[bot]"
 ```
 
-Wait on a workflow run, commit status, or git tag:
+_Listing 3. Illustrative pull request review wait. Only reviews submitted on the pinned commit satisfy the wait._
+
+Wait on a GitHub Actions workflow run, commit status rollup, or git tag using the illustrative commands in Listing 4.
 
 ```sh
-gh-wait run https://github.com/OWNER/REPO/actions/runs/123456
-gh-wait commit OWNER/REPO --sha <40-hex-sha>
-gh-wait tag OWNER/REPO v1.0.0
+HEAD_SHA="${HEAD_SHA:?set HEAD_SHA to a 40-hex commit SHA}"
+
+gh-wait run https://github.com/example/widgets/actions/runs/123456
+gh-wait commit example/widgets --sha "$HEAD_SHA"
+gh-wait tag example/widgets v1.0.0
 ```
 
-Output is schema-validated Parley-vous NDJSON by default (`--human` for
-single-line terminal summaries). See the [repository](https://github.com/flyingrobots/gh-wait)
-for exit codes, receipts, and the companion `gh-wait-view` TUI.
+_Listing 4. Illustrative polling waiters for workflow runs, commits, and tags. Add `--human` to any command for one-line terminal output._
+
+See the [gh-wait repository](https://github.com/flyingrobots/gh-wait) for full exit codes, Parley-vous receipt storage, and the companion `gh-wait-view` TUI.

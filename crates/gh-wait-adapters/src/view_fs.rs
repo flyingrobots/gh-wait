@@ -193,18 +193,26 @@ fn tail_complete_lines(path: &Path, max_bytes: u64) -> io::Result<String> {
     let size = file.metadata()?.len();
     let to_read = size.min(max_bytes);
     let offset = size.saturating_sub(to_read);
+    let aligned_boundary = if offset > 0 {
+        file.seek(SeekFrom::Start(offset.saturating_sub(1)))?;
+        let mut prev = [0_u8; 1];
+        file.read_exact(&mut prev)?;
+        prev[0] == b'\n'
+    } else {
+        true
+    };
     file.seek(SeekFrom::Start(offset))?;
     let mut buf = Vec::new();
     file.take(to_read).read_to_end(&mut buf)?;
     let lossy = String::from_utf8_lossy(&buf);
-    let after_head = if to_read < size {
+    let after_head = if aligned_boundary {
+        lossy.as_ref()
+    } else {
         lossy
             .find('\n')
             .and_then(|idx| idx.checked_add(1))
             .and_then(|start| lossy.get(start..))
             .unwrap_or("")
-    } else {
-        lossy.as_ref()
     };
     let complete = after_head
         .rfind('\n')

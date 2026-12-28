@@ -633,8 +633,44 @@ export function compareGenerated(
   return problems;
 }
 
-function writeGenerated(root: string, output: GeneratedOutput): Manifest {
+function assertNoSymlinkPath(root: string, relPath: string): void {
+  const parts = relPath.split("/").filter(Boolean);
+  let cur = "";
+  for (const part of parts) {
+    cur = cur ? `${cur}/${part}` : part;
+    if (isSymlink(root, cur)) {
+      throw new Error(`refusing to write through symlink: ${cur}`);
+    }
+  }
+}
+
+export function writeGenerated(
+  root: string,
+  output: GeneratedOutput,
+): Manifest {
   const manifest = buildManifest(output);
+
+  const destinationDirs = [
+    SCHEMAS_DIR,
+    CLI_DIR,
+    RUST_DIR,
+    dirname(MESSAGES_TS),
+    dirname(MANIFEST),
+  ];
+  for (const dirRel of destinationDirs) {
+    assertNoSymlinkPath(root, dirRel);
+  }
+  const destinationFiles = [
+    ...Object.keys(output.schemas),
+    ...Object.keys(output.cli),
+    ...Object.keys(output.rust),
+    MESSAGES_TS,
+    MANIFEST,
+  ];
+  for (const relPath of destinationFiles) {
+    assertNoSymlinkPath(root, relPath);
+  }
+
   mkdirSync(join(root, SCHEMAS_DIR), { recursive: true });
   mkdirSync(join(root, CLI_DIR), { recursive: true });
   mkdirSync(join(root, RUST_DIR), { recursive: true });
@@ -657,12 +693,15 @@ function writeGenerated(root: string, output: GeneratedOutput): Manifest {
   }
 
   for (const [relPath, bytes] of Object.entries(output.schemas)) {
+    assertNoSymlinkPath(root, relPath);
     writeFileSync(join(root, relPath), bytes);
   }
   for (const [relPath, bytes] of Object.entries(output.cli)) {
+    assertNoSymlinkPath(root, relPath);
     writeFileSync(join(root, relPath), bytes);
   }
   for (const [relPath, bytes] of Object.entries(output.rust)) {
+    assertNoSymlinkPath(root, relPath);
     const dest = join(root, relPath);
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, bytes);

@@ -23,9 +23,20 @@ const HELP_SYNOPSIS: &str = "gh-wait-view [--history DIR] [--dag FILE] [--focus 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(1500);
 
 fn main() -> ExitCode {
-    let mut argv: Vec<OsString> = Vec::with_capacity(env::args_os().len());
-    argv.push(OsString::from("view"));
-    argv.extend(env::args_os().skip(1));
+    let raw_args: Vec<OsString> = env::args_os().skip(1).collect();
+    let is_root_version = raw_args.len() == 1
+        && raw_args
+            .first()
+            .is_some_and(|arg| arg == "--version" || arg == "-V");
+
+    let argv = if is_root_version {
+        raw_args
+    } else {
+        let mut with_cmd: Vec<OsString> = Vec::with_capacity(raw_args.len().saturating_add(1));
+        with_cmd.push(OsString::from("view"));
+        with_cmd.extend(raw_args);
+        with_cmd
+    };
 
     match parse_cli_os(&argv) {
         Err(err) => {

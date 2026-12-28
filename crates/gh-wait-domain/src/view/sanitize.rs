@@ -54,10 +54,14 @@ fn strip_ansi_sequences(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
     let mut index = 0;
+    let mut no_terminator_after = false;
 
     while let Some(&byte) = bytes.get(index) {
         if byte == 0x1B
-            && let Some(skip) = match_ansi_sequence(bytes.get(index..).unwrap_or_default())
+            && let Some(skip) = match_ansi_sequence(
+                bytes.get(index..).unwrap_or_default(),
+                &mut no_terminator_after,
+            )
         {
             index = index.saturating_add(skip);
             continue;
@@ -74,15 +78,33 @@ fn strip_ansi_sequences(input: &str) -> String {
     out
 }
 
-fn match_ansi_sequence(slice: &[u8]) -> Option<usize> {
+fn match_ansi_sequence(slice: &[u8], no_terminator_after: &mut bool) -> Option<usize> {
     if slice.first() != Some(&0x1B) {
         return None;
     }
     let second = *slice.get(1)?;
     match second {
         b'[' => match_csi_sequence(slice).or(Some(2)),
-        b']' => match_osc_sequence(slice).or(Some(2)),
-        b'P' | b'X' | b'^' | b'_' => match_string_escape(slice).or(Some(2)),
+        b']' => {
+            if *no_terminator_after {
+                Some(2)
+            } else if let Some(skip) = match_osc_sequence(slice) {
+                Some(skip)
+            } else {
+                *no_terminator_after = true;
+                Some(2)
+            }
+        }
+        b'P' | b'X' | b'^' | b'_' => {
+            if *no_terminator_after {
+                Some(2)
+            } else if let Some(skip) = match_string_escape(slice) {
+                Some(skip)
+            } else {
+                *no_terminator_after = true;
+                Some(2)
+            }
+        }
         0x40..=0x5F => Some(2),
         _ => None,
     }

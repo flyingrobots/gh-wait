@@ -617,4 +617,22 @@ fn handles_immediate_cancel_stream_close_mid_settle_cancel_mid_settle_and_read_e
         fut_err.as_mut().poll(&mut cx),
         Poll::Ready(Err("gh read failed"))
     );
+
+    // 5. Pending read races against cancellation and resolves to Disconnected.
+    let stream_pending = FakeTriggerStream::default();
+    let cancel_pending = FakeCancel::default();
+    let mut fut_pending = pin!(listen(
+        &target,
+        stream_pending.clone(),
+        core::future::pending::<Result<PrSnapshot, &'static str>>,
+        |_, _| {},
+        ListenConfig::new(&sleep, &cancel_pending),
+    ));
+    stream_pending.push(Trigger::Attach);
+    assert_eq!(fut_pending.as_mut().poll(&mut cx), Poll::Pending);
+    cancel_pending.cancel();
+    assert_eq!(
+        fut_pending.as_mut().poll(&mut cx),
+        Poll::Ready(Ok(Outcome::Disconnected))
+    );
 }

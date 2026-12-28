@@ -33,11 +33,12 @@ ENV PATH="/root/.bun/bin:/usr/local/bin:${PATH}"
 COPY --from=wesley-tools /opt/generators/bin/wesley /opt/generators/bin/wesley-parley-vous /opt/generators/bin/wesley-cli /usr/local/bin/
 
 WORKDIR /work
-COPY package.json bun.lock Cargo.toml tsconfig.json tsconfig.check.json tsconfig.writer.json LICENSE .prettierignore ./
+COPY package.json bun.lock Cargo.toml Cargo.lock tsconfig.json tsconfig.check.json tsconfig.writer.json LICENSE .prettierignore ./
 COPY spec ./spec
 COPY schemas ./schemas
 COPY scripts ./scripts
 COPY packages ./packages
+COPY crates/gh-wait-schema/src/generated ./crates/gh-wait-schema/src/generated
 
 RUN bun install --frozen-lockfile \
  && bun run versions:check \

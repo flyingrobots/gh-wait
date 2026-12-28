@@ -11,6 +11,7 @@ mod poll_validation;
 
 pub mod clock;
 pub mod commit_wait;
+pub mod eta;
 pub mod listen;
 pub mod run_wait;
 pub mod tag_wait;

@@ -83,15 +83,28 @@ fn status_page(total_count: usize, state: &str) -> Value {
 }
 
 fn write_fake_gh(dir: &Path, body: &str) -> PathBuf {
+    use std::io::Write;
+    use std::process::Stdio;
+
     let script_path = dir.join("fake-gh");
     let script = format!("#!/bin/sh\nset -eu\n{body}\n");
-    fs::write(&script_path, script).expect("write fake gh script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755))
-            .expect("chmod fake gh script");
-    }
+    // Write and chmod the executable inside a short-lived child process so the
+    // multithreaded test runner never holds a writable FD to an executable inode
+    // across a sibling thread's fork() (which causes Linux ETXTBSY / os error 26).
+    let mut child = StdCommand::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 0755 \"$1\"", "sh"])
+        .arg(&script_path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn helper to materialize fake gh script");
+    child
+        .stdin
+        .take()
+        .expect("helper stdin piped")
+        .write_all(script.as_bytes())
+        .expect("write fake gh script bytes");
+    let status = child.wait().expect("wait for script writer helper");
+    assert!(status.success(), "script writer helper failed: {status}");
     script_path
 }
 

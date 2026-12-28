@@ -9,17 +9,19 @@ const DOCS = [
   "docs/topics/viewer/README.md",
 ];
 
-// Matches documented `bun <path>.ts` or `bun "$root/<path>.ts"` invocations.
+// Matches any `bun <path>.ts` or `bun "$root/<path>.ts"` invocation in docs.
 const BUN_TS_RE = /\bbun\s+(?:"\$root\/)?([A-Za-z0-9_./-]+\.ts)"?/g;
 
-describe("documented bun entrypoints", () => {
+describe("documented CLI entrypoints", () => {
   for (const rel of DOCS) {
-    test(`${rel} references only existing .ts entrypoints`, () => {
+    test(`${rel} references no retired TypeScript CLI entrypoints and uses native commands`, () => {
       const content = readFileSync(resolve(ROOT, rel), "utf8");
-      const matches = [...content.matchAll(BUN_TS_RE)].map((m) => m[1]!);
-      expect(matches.length).toBeGreaterThan(0);
-      const missing = matches.filter((p) => !existsSync(resolve(ROOT, p)));
+      const bunTsMatches = [...content.matchAll(BUN_TS_RE)].map((m) => m[1]!);
+      const missing = bunTsMatches.filter((p) => !existsSync(resolve(ROOT, p)));
       expect(missing).toEqual([]);
+      expect(content).not.toContain("packages/gh-wait/src/main.ts");
+      expect(content).not.toContain("packages/gh-wait-view/src/main.ts");
+      expect(content).toMatch(/\bgh-wait(?:-view)?\b/);
     });
   }
 });

@@ -100,17 +100,17 @@ _Listing 4. Illustrative commit-pinned review wait. `--by` matches the exact rev
 
 Both commands exit `0` when the pinned commit passes or receives a review and emit a durable receipt under `.parley-vous/receipts/`.
 
-### Option 4: Local checkout with Bun (offline fixture smoke test)
+### Option 4: Local checkout (offline fixture smoke test)
 
-Clone the repository and install workspace dependencies with the runnable commands in Listing 5.
+Clone the repository and build the native Rust binaries with the runnable commands in Listing 5.
 
 ```sh
 git clone --depth=1 https://github.com/flyingrobots/gh-wait.git
 cd gh-wait
-bun install --frozen-lockfile
+cargo build --locked --bin gh-wait --bin gh-wait-view
 ```
 
-_Listing 5. Runnable repository clone and dependency installation. `--frozen-lockfile` preserves exact pinned tool versions._
+_Listing 5. Runnable repository clone and native Rust build. `--locked` preserves exact pinned crate versions._
 
 Run the bundled fake-`gh` fixture in a temporary directory without a GitHub account using the runnable snippet in Listing 6.
 
@@ -121,7 +121,7 @@ demo=$(mktemp -d)
   cd "${demo:?}" || exit 1
   test -x "$root/tests/fixtures/gh" || { echo "Run from the gh-wait root" >&2; exit 1; }
   PATH="$root/tests/fixtures:$PATH" SCENARIO=change PARLEY_VOUS_HISTORY="$demo/history" \
-    bun "$root/packages/gh-wait/src/main.ts" checks https://github.com/example/widgets/pull/7 \
+    "$root/target/debug/gh-wait" checks https://github.com/example/widgets/pull/7 \
     --head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --timeout 5 --human
 )
 ```
@@ -131,7 +131,7 @@ _Listing 6. Runnable offline fixture smoke test. The script writes a Parley-vous
 Inspect the recorded history alongside the sample task DAG in the offline TUI viewer using the runnable command in Listing 7.
 
 ```sh
-bun packages/gh-wait-view/src/main.ts --history "${demo:?run the fixture first}/history" \
+"$root/target/debug/gh-wait-view" --history "${demo:?run the fixture first}/history" \
   --dag docs/examples/tasks.json --focus 'example/widgets#1'
 ```
 

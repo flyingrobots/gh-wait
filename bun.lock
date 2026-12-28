@@ -5,16 +5,9 @@
     "": {
       "name": "gh-wait",
       "devDependencies": {
-        "@flyingrobots/bijou": "7.2.0",
-        "@flyingrobots/bijou-node": "7.2.0",
-        "@flyingrobots/bijou-tui": "7.2.0",
         "@flyingrobots/gh-wait-schema": "0.1.0",
-        "@flyingrobots/secret-shapes": "0.1.0",
         "@types/bun": "^1.3.0",
-        "ajv": "^8.17.1",
-        "ajv-formats": "^3.0.1",
         "jsr": "0.16.1",
-        "parley-vous": "github:flyingrobots/parley-vous#e540b3217ae5bfba3bd0b7ad5826879e1b471ee4",
         "prettier": "^3.6.2",
         "typescript": "^5.9.3",
         "zod": "4",
@@ -46,53 +39,23 @@
     },
   },
   "packages": {
-    "@flyingrobots/bijou": ["@flyingrobots/bijou@7.2.0", "", {}, "sha512-f7Ik7Wx/DBgaVoplt5QmrFiH84ri1p1DIfyYpxkcCAEwbhf3i+IU3bd3rohWaHWXtC7J5FINOmW8Cgbo9SVSuw=="],
-
-    "@flyingrobots/bijou-i18n": ["@flyingrobots/bijou-i18n@7.2.0", "", {}, "sha512-1c2DPftoSxBRfp7EDpNknRpoQsODbjyy3SMY1soRSU4C61lEX/FM3P1mtbO5HmYRkYuzBolgWZhLZ7e1BMP5KA=="],
-
-    "@flyingrobots/bijou-node": ["@flyingrobots/bijou-node@7.2.0", "", { "dependencies": { "@flyingrobots/bijou-tui": "7.2.0", "chalk": "^5.6.2", "gifenc": "^1.0.3", "oled-font-5x7": "^1.0.3" }, "peerDependencies": { "@flyingrobots/bijou": "7.2.0" } }, "sha512-8PCWqr3WsBclZAnTqtnNd5xi85VFiCpbVjVrJ+jbb3UhC6QShz0meREUjSaSdfdguol9tribuy4a7hZaiqsvRw=="],
-
-    "@flyingrobots/bijou-tui": ["@flyingrobots/bijou-tui@7.2.0", "", { "dependencies": { "@flyingrobots/bijou-i18n": "7.2.0" }, "peerDependencies": { "@flyingrobots/bijou": "7.2.0" } }, "sha512-cwr4Lh38toZCt+DDCAkaxcJn7DLST0fZDVfbTL8CRmtO9611SxvDqmw8Ij18reEmY63G72qVXlBsyfza7QhKdg=="],
-
     "@flyingrobots/gh-wait": ["@flyingrobots/gh-wait@workspace:packages/gh-wait"],
 
     "@flyingrobots/gh-wait-schema": ["@flyingrobots/gh-wait-schema@workspace:packages/gh-wait-schema"],
 
     "@flyingrobots/gh-wait-view": ["@flyingrobots/gh-wait-view@workspace:packages/gh-wait-view"],
 
-    "@flyingrobots/secret-shapes": ["@flyingrobots/secret-shapes@0.1.0", "", {}, "sha512-/FhOFkSZj+J/VnY6x0AFPZpztNgJqJJ2/PBJSxIajjrsSmqE7Z1zDEF8TE4YnwoApV2J98Yz4ntuPmE1+gNApA=="],
-
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
     "@types/node": ["@types/node@26.6.12", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=="],
 
-    "ajv": ["ajv@8.20.0", "", { "dependencies": { "fast-deep-equal": "^3.1.3", "fast-uri": "^3.0.1", "json-schema-traverse": "^1.0.0", "require-from-string": "^2.0.2" } }, "sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA=="],
-
-    "ajv-formats": ["ajv-formats@3.0.1", "", { "dependencies": { "ajv": "^8.0.0" } }, "sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ=="],
-
     "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
-
-    "chalk": ["chalk@5.6.2", "", {}, "sha512-7NzBL0rN6fMUW+f7A6Io4h40qQlG+xGmtMxfbnH/K7TAtt8JQWVQK+6g0UXKMeVJoyV5EkkNsErQ8pVD3bLHbA=="],
-
-    "fast-deep-equal": ["fast-deep-equal@3.1.3", "", {}, "sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q=="],
-
-    "fast-uri": ["fast-uri@3.1.9", "", {}, "sha512-hS/0Wt3Ya043oKXs0sIxrMpKQITXhMLIrVAKKXi4gozGC9v7YRWVnXIZzjNPTO02M9BdxLCWqK1yRXgNziVyJQ=="],
-
-    "gifenc": ["gifenc@1.0.3", "", {}, "sha512-xdr6AdrfGBcfzncONUOlXMBuc5wJDtOueE3c5rdG0oNgtINLD+f2iFZltrBRZYzACRbKr+mSVU/x98zv2u3jmw=="],
-
-    "json-schema-traverse": ["json-schema-traverse@1.0.0", "", {}, "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug=="],
 
     "jsr": ["jsr@0.16.1", "", { "dependencies": { "node-stream-zip": "^1.15.0" }, "bin": { "jsr": "dist/bin.js" } }, "sha512-a2BCF8RTDRmyijQfMIulEuzqNVFvUxKm7MgCijtNMuapV2O5qeI59ifvxH1+iQ6jcsFAkJXsxOlwrnGP11lFVw=="],
 
     "node-stream-zip": ["node-stream-zip@1.17.0", "", {}, "sha512-+jPSSbGsth/YEq/5DbqkE+egYT+LfcOYBwtq8ZMOSYzdsBgw9hmjHGyQb1cE6OWrYVaS3lmBTNTf/7vBR0G8nQ=="],
 
-    "oled-font-5x7": ["oled-font-5x7@1.0.3", "", {}, "sha512-l25WvKft8CgXYxtaqKdYrAS1P91rnUUUIiOXojAOvjNCsfFzIl1aEsE2JuaRgMh1Euo7slm5lX0w+1qNkL8PpQ=="],
-
-    "parley-vous": ["parley@github:flyingrobots/parley-vous#e540b32", {}, "flyingrobots-parley-vous-e540b32", "sha512-QmAv414N2Q035qsZs8N/Ja9tqFD2XPOF07BiCsxfeG4UCgWzy7hHzSlGxrmFHHmM3lio/rJPgbg3oacRv+ltQg=="],
-
     "prettier": ["prettier@3.10.2", "", { "bin": { "prettier": "bin/prettier.cjs" } }, "sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ=="],
-
-    "require-from-string": ["require-from-string@2.0.2", "", {}, "sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw=="],
 
     "typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
 

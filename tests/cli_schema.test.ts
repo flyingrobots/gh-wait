@@ -4,12 +4,9 @@ import {
   invocationSchema,
   parseCli,
 } from "@flyingrobots/gh-wait-schema";
-import { parseCommit } from "../packages/gh-wait/src/commit_waiter.ts";
-import { parseRun } from "../packages/gh-wait/src/run_waiter.ts";
-import { parseTag } from "../packages/gh-wait/src/tag_waiter.ts";
 
-// Oracle: spec/gh-wait-cli.graphql, docs/topics/waiter/README.md, and
-// existing parseRun / parseCommit / parseTag defaults (timeout=1800, interval=30).
+// Oracle: spec/gh-wait-cli.graphql and docs/topics/waiter/README.md
+// (poll defaults: timeout=1800, interval=30).
 const RUN_URL =
   "https://github.com/flyingrobots/gh-wait/actions/runs/51904103347";
 const PR_URL = "https://github.com/flyingrobots/gh-wait/pull/38";
@@ -213,11 +210,7 @@ describe("generated CLI schema and parser contract for all six commands", () => 
     }
   });
 
-  it("matches timeout and interval defaults between generated CLI and existing waiter parsers", () => {
-    const runDefaults = parseRun([RUN_URL]);
-    const commitDefaults = parseCommit([REPO, "--sha", SHA]);
-    const tagDefaults = parseTag([REPO, "v1.2.3"]);
-
+  it("enforces timeout=1800 and interval=30 defaults across run, commit, and tag", () => {
     const runCli = parseCli(["run", RUN_URL]);
     const commitCli = parseCli(["commit", REPO, "--sha", SHA]);
     const tagCli = parseCli(["tag", REPO, "v1.2.3"]);
@@ -231,10 +224,8 @@ describe("generated CLI schema and parser contract for all six commands", () => 
       runCli.value.kind === "command" &&
       runCli.value.invocation.command === "run"
     ) {
-      expect(runCli.value.invocation.args.timeout).toBe(runDefaults.timeout);
-      expect(runCli.value.invocation.args.interval).toBe(
-        runDefaults.intervalSeconds,
-      );
+      expect(runCli.value.invocation.args.timeout).toBe(1800);
+      expect(runCli.value.invocation.args.interval).toBe(30);
     } else {
       throw new Error("Expected run command invocation");
     }
@@ -244,12 +235,8 @@ describe("generated CLI schema and parser contract for all six commands", () => 
       commitCli.value.kind === "command" &&
       commitCli.value.invocation.command === "commit"
     ) {
-      expect(commitCli.value.invocation.args.timeout).toBe(
-        commitDefaults.timeout,
-      );
-      expect(commitCli.value.invocation.args.interval).toBe(
-        commitDefaults.intervalSeconds,
-      );
+      expect(commitCli.value.invocation.args.timeout).toBe(1800);
+      expect(commitCli.value.invocation.args.interval).toBe(30);
     } else {
       throw new Error("Expected commit command invocation");
     }
@@ -259,10 +246,8 @@ describe("generated CLI schema and parser contract for all six commands", () => 
       tagCli.value.kind === "command" &&
       tagCli.value.invocation.command === "tag"
     ) {
-      expect(tagCli.value.invocation.args.timeout).toBe(tagDefaults.timeout);
-      expect(tagCli.value.invocation.args.interval).toBe(
-        tagDefaults.intervalSeconds,
-      );
+      expect(tagCli.value.invocation.args.timeout).toBe(1800);
+      expect(tagCli.value.invocation.args.interval).toBe(30);
     } else {
       throw new Error("Expected tag command invocation");
     }

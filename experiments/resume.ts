@@ -1,4 +1,4 @@
-// Local fault injection only. The worker is a real gh-wait with a fixture gh.
+// Local fault injection only. The worker is a real native Rust gh-wait with a fixture gh.
 import {
   mkdirSync,
   symlinkSync,
@@ -11,19 +11,45 @@ import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { z } from "zod";
 
+const repoRoot = resolve(import.meta.dir, "..");
 const root = resolve(z.string().min(1).parse(process.argv[2]));
-const fixture = resolve(import.meta.dir, "../tests/fixtures/gh");
+const fixture = resolve(repoRoot, "tests/fixtures/gh");
 accessSync(fixture, constants.X_OK);
+
+function resolveNativeBinary(): string {
+  const fromEnv = process.env["GH_WAIT_BIN"]?.trim();
+  if (fromEnv) return resolve(fromEnv);
+  const targetDir = resolve(
+    repoRoot,
+    process.env["CARGO_TARGET_DIR"]?.trim() || "target",
+  );
+  const debugBin = join(targetDir, "debug", "gh-wait");
+  const build = Bun.spawnSync(
+    ["cargo", "build", "--locked", "--bin", "gh-wait"],
+    {
+      cwd: repoRoot,
+      env: { ...process.env, CARGO_TARGET_DIR: targetDir },
+      stderr: "inherit",
+    },
+  );
+  if (build.exitCode !== 0) {
+    throw new Error("failed to build native Rust gh-wait binary");
+  }
+  return debugBin;
+}
+
+const ghWaitBin = resolveNativeBinary();
+accessSync(ghWaitBin, constants.X_OK);
+
 function launch(kind: "checks" | "review") {
   const cwd = join(root, kind);
   mkdirSync(cwd);
-  // Restrict the child's PATH to the fixture and Bun itself.
+  // Restrict the child's PATH to the fixture and Bun (required by fixture shebang).
   symlinkSync(process.execPath, join(cwd, "bun"));
   symlinkSync(fixture, join(cwd, "gh"));
   return Bun.spawn(
     [
-      process.execPath,
-      resolve(import.meta.dir, "../packages/gh-wait/src/main.ts"),
+      ghWaitBin,
       kind,
       "https://github.com/example/recovery/pull/1",
       "--head",

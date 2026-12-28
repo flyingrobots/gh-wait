@@ -19,12 +19,20 @@ accessSync(fixture, constants.X_OK);
 
 function resolveNativeBinary(): string {
   const fromEnv = process.env["GH_WAIT_BIN"]?.trim();
-  if (fromEnv && existsSync(fromEnv)) return resolve(fromEnv);
-  const debugBin = resolve(repoRoot, "target/debug/gh-wait");
+  if (fromEnv) return resolve(fromEnv);
+  const targetDir = resolve(
+    repoRoot,
+    process.env["CARGO_TARGET_DIR"]?.trim() || "target",
+  );
+  const debugBin = join(targetDir, "debug", "gh-wait");
   if (existsSync(debugBin)) return debugBin;
   const build = Bun.spawnSync(
     ["cargo", "build", "--locked", "--bin", "gh-wait"],
-    { cwd: repoRoot, stderr: "inherit" },
+    {
+      cwd: repoRoot,
+      env: { ...process.env, CARGO_TARGET_DIR: targetDir },
+      stderr: "inherit",
+    },
   );
   if (build.exitCode !== 0) {
     throw new Error("failed to build native Rust gh-wait binary");

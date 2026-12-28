@@ -2,7 +2,10 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { SNAPSHOT_SCHEMA_REF } from "@flyingrobots/gh-wait-schema";
+import {
+  SNAPSHOT_SCHEMA_REF,
+  snapshotSchema,
+} from "@flyingrobots/gh-wait-schema";
 const root = resolve(z.string().min(1).parse(process.argv[2]));
 const sha = "a".repeat(40);
 const url = "https://github.com/example/recovery/pull/1";
@@ -11,6 +14,92 @@ const read = (...path: string[]): unknown =>
 const injection = z
   .object({ start: z.number(), completed: z.number(), resumed: z.number() })
   .parse(read("injection.json"));
+
+interface JsonSchemaNode {
+  type?: string;
+  const?: unknown;
+  enum?: readonly unknown[];
+  required?: readonly string[];
+  additionalProperties?: boolean;
+  properties?: Record<string, JsonSchemaNode>;
+  items?: JsonSchemaNode;
+  minimum?: number;
+  minLength?: number;
+}
+
+function assertMatchesJsonSchema(
+  schema: JsonSchemaNode,
+  value: unknown,
+  path: string,
+): void {
+  if ("const" in schema && value !== schema.const) {
+    throw Error(
+      `Schema violation at ${path}: expected ${JSON.stringify(schema.const)}, got ${JSON.stringify(value)}`,
+    );
+  }
+  if (schema.enum && !schema.enum.includes(value)) {
+    throw Error(
+      `Schema violation at ${path}: value ${JSON.stringify(value)} not in enum`,
+    );
+  }
+  if (schema.type === "object") {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      throw Error(`Schema violation at ${path}: expected object`);
+    }
+    const obj = value as Record<string, unknown>;
+    for (const key of schema.required ?? []) {
+      if (!(key in obj)) {
+        throw Error(
+          `Schema violation at ${path}: missing required property ${key}`,
+        );
+      }
+    }
+    const props = schema.properties ?? {};
+    for (const [key, propVal] of Object.entries(obj)) {
+      const propSchema = props[key];
+      if (propSchema) {
+        assertMatchesJsonSchema(propSchema, propVal, `${path}.${key}`);
+      } else if (schema.additionalProperties === false) {
+        throw Error(
+          `Schema violation at ${path}: unexpected property ${key}`,
+        );
+      }
+    }
+    return;
+  }
+  if (schema.type === "array") {
+    if (!Array.isArray(value)) {
+      throw Error(`Schema violation at ${path}: expected array`);
+    }
+    if (schema.items) {
+      for (let i = 0; i < value.length; i += 1) {
+        assertMatchesJsonSchema(schema.items, value[i], `${path}[${i}]`);
+      }
+    }
+    return;
+  }
+  if (schema.type === "integer") {
+    if (typeof value !== "number" || !Number.isInteger(value)) {
+      throw Error(`Schema violation at ${path}: expected integer`);
+    }
+    if (schema.minimum !== undefined && value < schema.minimum) {
+      throw Error(
+        `Schema violation at ${path}: expected integer >= ${schema.minimum}`,
+      );
+    }
+    return;
+  }
+  if (schema.type === "string") {
+    if (typeof value !== "string") {
+      throw Error(`Schema violation at ${path}: expected string`);
+    }
+    if (schema.minLength !== undefined && value.length < schema.minLength) {
+      throw Error(
+        `Schema violation at ${path}: expected string length >= ${schema.minLength}`,
+      );
+    }
+  }
+}
 
 const baseRecordSchema = z
   .object({
@@ -26,10 +115,12 @@ const receiptHeadSchema = baseRecordSchema.extend({
   event: z.literal("receipt.head"),
   tool: z.string().min(1),
   resolved: z.record(z.string(), z.unknown()),
-  _schema: z.object({
-    id: z.literal("parley-vous.receipt.head"),
-    version: z.literal("1.0.0"),
-  }),
+  _schema: z
+    .object({
+      id: z.literal("parley-vous.receipt.head"),
+      version: z.literal("1.0.0"),
+    })
+    .strict(),
 });
 
 const snapshotRecordSchema = baseRecordSchema.extend({
@@ -41,19 +132,23 @@ const snapshotRecordSchema = baseRecordSchema.extend({
   trigger: z.enum(["attach", "event", "stop"]),
   count: z.number().int().nonnegative(),
   pending: z.number().int().nonnegative(),
-  _schema: z.object({
-    id: z.literal(SNAPSHOT_SCHEMA_REF.id),
-    version: z.enum(["1.0.0", SNAPSHOT_SCHEMA_REF.version]),
-  }),
+  _schema: z
+    .object({
+      id: z.literal(SNAPSHOT_SCHEMA_REF.id),
+      version: z.literal(SNAPSHOT_SCHEMA_REF.version),
+    })
+    .strict(),
 });
 
 const endRecordSchema = baseRecordSchema.extend({
   event: z.literal("end"),
   status: z.number().int().nonnegative(),
-  _schema: z.object({
-    id: z.literal("parley-vous.end"),
-    version: z.literal("1.0.0"),
-  }),
+  _schema: z
+    .object({
+      id: z.literal("parley-vous.end"),
+      version: z.literal("1.0.0"),
+    })
+    .strict(),
 });
 
 function validateEvidenceRecord(raw: unknown) {
@@ -62,6 +157,7 @@ function validateEvidenceRecord(raw: unknown) {
     case "receipt.head":
       return receiptHeadSchema.parse(raw);
     case "result":
+      assertMatchesJsonSchema(snapshotSchema as JsonSchemaNode, raw, "$");
       return snapshotRecordSchema.parse(raw);
     case "end":
       return endRecordSchema.parse(raw);

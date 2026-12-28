@@ -797,3 +797,61 @@ exec sleep 60
         .expect("deleted.log must already exist right after stream.close().await");
     assert_eq!(deleted.trim(), "/event-subscriptions/sub_explicit_close");
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn concurrent_event_streams_on_cloned_adapter_do_not_block_each_other() {
+    let dir = TempDir::new().expect("temp dir");
+    let fake = write_fake_gh(
+        dir.path(),
+        r#"
+if [ "$1" = "api" ]; then
+  exit 1
+fi
+printf 'Listening for events.\n' >&2
+exec sleep 60
+"#,
+    );
+
+    let adapter1 = GhPullRequestAdapter::with_executable(&fake).with_working_dir(dir.path());
+    let adapter2 = adapter1.clone();
+
+    let mut stream1 = adapter1
+        .events(&checks_target())
+        .await
+        .expect("stream1 spawns");
+    {
+        let mut pinned = core::pin::Pin::new(&mut stream1);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), next_event(&mut pinned))
+                .await
+                .expect("stream1 attach arrives"),
+            Some(Ok(Trigger::Attach))
+        );
+    }
+
+    // While stream1 is still active, opening a second stream on the cloned
+    // adapter must NOT block waiting for stream1 to terminate.
+    let target2 = PrTarget::from_checks_args(&gh_wait_schema::ChecksArgs {
+        url: "https://github.com/flyingrobots/gh-wait/pull/99".to_owned(),
+        head: HEAD_SHA.to_owned(),
+        expect: None,
+        timeout: 60,
+    })
+    .expect("target2");
+    let mut stream2 = tokio::time::timeout(Duration::from_secs(2), adapter2.events(&target2))
+        .await
+        .expect("second stream on cloned adapter must not deadlock on active stream1")
+        .expect("stream2 spawns");
+    {
+        let mut pinned = core::pin::Pin::new(&mut stream2);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), next_event(&mut pinned))
+                .await
+                .expect("stream2 attach arrives"),
+            Some(Ok(Trigger::Attach))
+        );
+    }
+
+    stream1.close().await;
+    stream2.close().await;
+}

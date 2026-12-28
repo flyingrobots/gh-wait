@@ -9,6 +9,10 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use gh_wait_domain::listen::Trigger;
 use gh_wait_domain::ports::{PortError, PrEventStream};
@@ -157,6 +161,7 @@ fn owned_created_subscription_ids(
 pub struct GhPrEventStream {
     rx: mpsc::Receiver<Result<Trigger, PortError>>,
     cancel_tx: Option<oneshot::Sender<()>>,
+    closing: Arc<AtomicBool>,
     done_rx: watch::Receiver<bool>,
 }
 
@@ -164,6 +169,7 @@ impl GhPrEventStream {
     /// Stops the `gh event listen` subprocess, reaps it, and awaits completion
     /// of `/event-subscriptions` deletion before returning.
     pub async fn close(mut self) {
+        self.closing.store(true, Ordering::Release);
         if let Some(tx) = self.cancel_tx.take() {
             let _ = tx.send(());
         }
@@ -173,6 +179,7 @@ impl GhPrEventStream {
 
 impl Drop for GhPrEventStream {
     fn drop(&mut self) {
+        self.closing.store(true, Ordering::Release);
         if let Some(tx) = self.cancel_tx.take() {
             let _ = tx.send(());
         }
@@ -194,10 +201,17 @@ pub(crate) struct EventStreamOptions {
     pub(crate) max_list_bytes: usize,
 }
 
+#[derive(Debug)]
+pub(crate) struct TrackedStreamCleanup {
+    pub(crate) resource_url: String,
+    pub(crate) closing: Arc<AtomicBool>,
+    pub(crate) handle: JoinHandle<()>,
+}
+
 pub(crate) async fn spawn_event_stream(
     opts: EventStreamOptions,
     target: &PrTarget,
-) -> Result<(GhPrEventStream, JoinHandle<()>), PortError> {
+) -> Result<(GhPrEventStream, TrackedStreamCleanup), PortError> {
     let event_types = relevant_event_types(target);
     let event_arg = event_types.join(",");
     let resource_url = target.url().to_owned();
@@ -227,6 +241,10 @@ pub(crate) async fn spawn_event_stream(
     let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let (cancel_tx, cancel_rx) = oneshot::channel();
     let (done_tx, done_rx) = watch::channel(false);
+    let closing = Arc::new(AtomicBool::new(false));
+    let driver_closing = Arc::clone(&closing);
+    let tracked_closing = Arc::clone(&closing);
+    let tracked_url = resource_url.clone();
 
     let ctx = DriverContext {
         opts,
@@ -236,7 +254,7 @@ pub(crate) async fn spawn_event_stream(
         tx,
     };
     let handle = tokio::spawn(async move {
-        run_event_driver(child, ctx, cancel_rx).await;
+        run_event_driver(child, ctx, cancel_rx, driver_closing).await;
         let _ = done_tx.send(true);
     });
 
@@ -244,9 +262,14 @@ pub(crate) async fn spawn_event_stream(
         GhPrEventStream {
             rx,
             cancel_tx: Some(cancel_tx),
+            closing,
             done_rx,
         },
-        handle,
+        TrackedStreamCleanup {
+            resource_url: tracked_url,
+            closing: tracked_closing,
+            handle,
+        },
     ))
 }
 
@@ -315,6 +338,7 @@ async fn run_event_driver(
     mut child: Child,
     ctx: DriverContext,
     mut cancel_rx: oneshot::Receiver<()>,
+    closing: Arc<AtomicBool>,
 ) {
     let mut state = DriverState::new();
 
@@ -328,6 +352,8 @@ async fn run_event_driver(
         )
         .await;
     }
+
+    closing.store(true, Ordering::Release);
 
     if state.stop == DriverStop::Running {
         if state.subscription_limit.is_none() {

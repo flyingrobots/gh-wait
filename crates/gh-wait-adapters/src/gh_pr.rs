@@ -12,14 +12,13 @@ mod process;
 use core::time::Duration;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::Ordering};
 
 use gh_wait_domain::eta::DurationHistory;
 use gh_wait_domain::ports::{PortError, PullRequestPort};
 use gh_wait_domain::wait::{PrSnapshot, PrTarget, PrWaitMode};
-use tokio::task::JoinHandle;
 
-use self::events::{EventStreamOptions, spawn_event_stream};
+use self::events::{EventStreamOptions, TrackedStreamCleanup, spawn_event_stream};
 use self::history::fetch_actions_history;
 use self::process::{GhCommandConfig, run_bounded_gh};
 
@@ -64,9 +63,9 @@ pub struct GhPullRequestAdapter {
     history_budget: Duration,
     max_history_bytes: usize,
     subscription_api_timeout: Duration,
-    /// Active background driver/cleanup tasks registered by `events()`.
+    /// Active and closing background driver/cleanup tasks registered by `events()`.
     /// Lock order: leaf mutex, never held across `.await` or IO.
-    cleanup_tasks: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    cleanup_tasks: Arc<Mutex<Vec<TrackedStreamCleanup>>>,
 }
 
 impl Default for GhPullRequestAdapter {
@@ -143,25 +142,50 @@ impl GhPullRequestAdapter {
     /// Awaits completion of any background child-reap and subscription-cleanup
     /// tasks triggered when event streams closed or were dropped.
     pub async fn flush_cleanups(&self) {
-        let handles = {
+        let entries = {
             let mut guard = self
                 .cleanup_tasks
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             core::mem::take(&mut *guard)
         };
-        for handle in handles {
-            let _ = handle.await;
+        for entry in entries {
+            let _ = entry.handle.await;
         }
     }
 
-    fn track_cleanup(&self, handle: JoinHandle<()>) {
+    async fn flush_closing_for_resource(&self, resource_url: &str) {
+        let closing_entries: Vec<TrackedStreamCleanup> = {
+            let mut guard = self
+                .cleanup_tasks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut to_await = Vec::new();
+            let mut remaining = Vec::with_capacity(guard.len());
+            for entry in guard.drain(..) {
+                let is_closing =
+                    entry.closing.load(Ordering::Acquire) || entry.handle.is_finished();
+                if is_closing && entry.resource_url == resource_url {
+                    to_await.push(entry);
+                } else if !entry.handle.is_finished() {
+                    remaining.push(entry);
+                }
+            }
+            *guard = remaining;
+            to_await
+        };
+        for entry in closing_entries {
+            let _ = entry.handle.await;
+        }
+    }
+
+    fn track_cleanup(&self, entry: TrackedStreamCleanup) {
         let mut guard = self
             .cleanup_tasks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.retain(|existing| !existing.is_finished());
-        guard.push(handle);
+        guard.retain(|existing| !existing.handle.is_finished());
+        guard.push(entry);
     }
 }
 
@@ -212,18 +236,17 @@ impl PullRequestPort for GhPullRequestAdapter {
     }
 
     async fn events(&self, target: &PrTarget) -> Result<Self::EventStream, PortError> {
-        // Ensure any prior stream's child reap and subscription cleanup have
-        // completed before snapshotting `/event-subscriptions` and spawning a
-        // replacement listener, so old teardown cannot delete the new stream's
-        // subscription.
-        self.flush_cleanups().await;
+        // Ensure any closing/dropped stream for this PR has finished reaping
+        // its child and deleting its subscription before opening a replacement
+        // listener, without blocking on healthy active streams.
+        self.flush_closing_for_resource(target.url()).await;
         let opts = EventStreamOptions {
             config: self.config.clone(),
             api_timeout: self.subscription_api_timeout,
             max_list_bytes: self.max_history_bytes,
         };
-        let (stream, handle) = spawn_event_stream(opts, target).await?;
-        self.track_cleanup(handle);
+        let (stream, tracked) = spawn_event_stream(opts, target).await?;
+        self.track_cleanup(tracked);
         Ok(stream)
     }
 

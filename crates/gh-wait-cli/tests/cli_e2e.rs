@@ -377,16 +377,29 @@ fn waits_for_expected_check_that_registers_after_bot_skipped() {
 }
 
 #[test]
-fn answers_on_reported_set_when_no_check_expected_even_before_ci_registers() {
+fn waits_through_neutral_grace_window_when_no_check_expected_and_ci_registers_late() {
     let v = Validators::load();
     let f = FixtureEnv::new();
     let out = f.run(
         &["checks", PR_URL, "--head", HEAD_SHA, "--timeout", "4"],
         "late",
     );
+    assert_eq!(out.status.code(), Some(0));
+    let records = v.parse_and_validate("stdout", &String::from_utf8(out.stdout).unwrap());
+    assert_eq!(outcomes(&records), vec!["waiting", "passed"]);
+}
+
+#[test]
+fn exits_no_success_when_only_skipped_or_neutral_checks_persist() {
+    let v = Validators::load();
+    let f = FixtureEnv::new();
+    let out = f.run(
+        &["checks", PR_URL, "--head", HEAD_SHA, "--timeout", "4"],
+        "neutral_only",
+    );
     assert_eq!(out.status.code(), Some(1));
     let records = v.parse_and_validate("stdout", &String::from_utf8(out.stdout).unwrap());
-    assert_eq!(outcomes(&records), vec!["no_success"]);
+    assert_eq!(outcomes(&records), vec!["waiting", "no_success"]);
 }
 
 #[test]

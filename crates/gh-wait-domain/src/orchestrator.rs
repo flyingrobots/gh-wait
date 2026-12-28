@@ -16,7 +16,9 @@ use gh_wait_schema::{GhWaitSnapshotOutcome, GhWaitSnapshotTrigger};
 
 use crate::clock::{ClockAction, TimestampMs, clock_action};
 use crate::eta::{DEFAULT_MIN_SAMPLES, DurationHistory, build_waiting_for, compute_eta};
-use crate::listen::{ListenConfig, NeverCancel, Trigger, TriggerStream, listen};
+use crate::listen::{
+    DEFAULT_NO_SUCCESS_GRACE, ListenConfig, NeverCancel, Trigger, TriggerStream, listen,
+};
 use crate::orchestrator::race::{
     InterruptRace, IterationStop, RaceOutcome, deadline_timestamp, race_interrupt, race_iteration,
 };
@@ -25,8 +27,8 @@ use crate::ports::{
     SignalPort, SnapshotPayload,
 };
 use crate::wait::{
-    Decision, Outcome, PrSnapshot, PrTarget, decide, effective_checks, is_blocked_by_conflict,
-    missing,
+    Decision, Outcome, PrSnapshot, PrTarget, PrWaitMode, decide, effective_checks,
+    is_blocked_by_conflict, missing,
 };
 
 pub use poll::{wait_commit, wait_run, wait_tag};
@@ -79,6 +81,9 @@ struct PrIterationState<'a, S> {
     sink: &'a mut S,
     last: &'a mut Option<PrSnapshot>,
     subscription_limit: &'a mut Option<String>,
+    stream_unavailable: &'a mut bool,
+    no_success_grace_until: &'a mut Option<TimestampMs>,
+    no_success_grace_expired: &'a mut bool,
     ctx: &'a PrPublishContext<'a>,
 }
 
@@ -112,6 +117,10 @@ where
     let deadline = deadline_timestamp(wait_started_at, target.timeout().as_duration());
     let mut last: Option<PrSnapshot> = None;
     let mut subscription_limit: Option<String> = None;
+    let mut stream_unavailable = false;
+    let mut no_success_grace_until: Option<TimestampMs> = None;
+    let mut no_success_grace_expired =
+        !matches!(target.mode(), PrWaitMode::Checks { expect } if expect.is_empty());
 
     let (history, pending_stop) = match race_iteration(
         port.history(target),
@@ -137,6 +146,9 @@ where
             sink,
             last: &mut last,
             subscription_limit: &mut subscription_limit,
+            stream_unavailable: &mut stream_unavailable,
+            no_success_grace_until: &mut no_success_grace_until,
+            no_success_grace_expired: &mut no_success_grace_expired,
             ctx: &ctx,
         };
         run_pr_loop(
@@ -153,7 +165,9 @@ where
 
     if interrupted || signals.is_interrupted() {
         result = Outcome::Interrupted;
-    } else if matches!(result, Outcome::Timeout | Outcome::Disconnected) {
+    } else if matches!(result, Outcome::Timeout | Outcome::Disconnected)
+        || (result == Outcome::Unavailable && stream_unavailable)
+    {
         result = final_pr_read(target, port, signals, &mut last, result).await;
     }
 
@@ -266,6 +280,55 @@ fn handle_iteration_stop<C: ClockPort, Sig: SignalPort>(
     }
 }
 
+fn remaining_no_success_grace(
+    now: TimestampMs,
+    grace_until: Option<TimestampMs>,
+    grace_expired: bool,
+) -> Duration {
+    if grace_expired {
+        return Duration::ZERO;
+    }
+    match grace_until {
+        None => DEFAULT_NO_SUCCESS_GRACE,
+        Some(until) => {
+            let rem_ms = until.as_millis().saturating_sub(now.as_millis());
+            u64::try_from(rem_ms).map_or(Duration::ZERO, Duration::from_millis)
+        }
+    }
+}
+
+fn should_publish_waiting_with_grace(
+    target: &PrTarget,
+    snapshot: &PrSnapshot,
+    now: TimestampMs,
+    grace_until: &mut Option<TimestampMs>,
+    grace_expired: &mut bool,
+) -> bool {
+    match decide(target, snapshot) {
+        Decision::Waiting => {
+            if grace_until.is_some()
+                && effective_checks(&snapshot.checks)
+                    .iter()
+                    .any(|check| check.state == "PENDING")
+            {
+                *grace_expired = true;
+            }
+            true
+        }
+        Decision::Terminal(Outcome::NoSuccess) if !*grace_expired => {
+            let until = *grace_until
+                .get_or_insert_with(|| deadline_timestamp(now, DEFAULT_NO_SUCCESS_GRACE));
+            if now < until {
+                true
+            } else {
+                *grace_expired = true;
+                false
+            }
+        }
+        Decision::Terminal(_) => false,
+    }
+}
+
 async fn run_pr_iteration<S, P, C>(
     state: &mut PrIterationState<'_, S>,
     port: &P,
@@ -278,22 +341,46 @@ where
     C: ClockPort,
 {
     let target = state.ctx.target;
+    *state.stream_unavailable = false;
     if recovering {
         *state.last = None;
         if let Ok(snapshot) = port.read(target).await {
+            let now = clock.now();
             let decision = decide(target, &snapshot);
             *state.last = Some(snapshot);
-            if let Decision::Terminal(observed) = decision {
-                return observed;
+            match decision {
+                Decision::Terminal(Outcome::NoSuccess)
+                    if !remaining_no_success_grace(
+                        now,
+                        *state.no_success_grace_until,
+                        *state.no_success_grace_expired,
+                    )
+                    .is_zero() =>
+                {
+                    state
+                        .no_success_grace_until
+                        .get_or_insert_with(|| deadline_timestamp(now, DEFAULT_NO_SUCCESS_GRACE));
+                }
+                Decision::Terminal(observed) => return observed,
+                Decision::Waiting => {}
             }
         }
     }
 
     let raw_stream = match port.events(target).await {
         Ok(stream) => stream,
-        Err(err) => return record_port_error(state.subscription_limit, err),
+        Err(err) => {
+            let is_limit = matches!(err, PortError::SubscriptionLimit { .. });
+            *state.stream_unavailable = !is_limit;
+            return record_port_error(state.subscription_limit, err);
+        }
     };
 
+    let grace_budget = remaining_no_success_grace(
+        clock.now(),
+        *state.no_success_grace_until,
+        *state.no_success_grace_expired,
+    );
     let mut stream_error: Option<PortError> = None;
     let listen_outcome = {
         let mut pinned_stream = pin!(raw_stream);
@@ -307,23 +394,32 @@ where
             || port.read(target),
             |snapshot, trigger| {
                 *state.last = Some(snapshot.clone());
-                if decide(target, snapshot) == Decision::Waiting {
+                let now = clock.now();
+                if should_publish_waiting_with_grace(
+                    target,
+                    snapshot,
+                    now,
+                    state.no_success_grace_until,
+                    state.no_success_grace_expired,
+                ) {
                     publish_pr_snapshot(
                         state.sink,
                         state.ctx,
                         Some(snapshot),
-                        clock.now().as_millis(),
+                        now.as_millis(),
                         GhWaitSnapshotOutcome::Waiting,
                         trigger.as_snapshot_trigger(),
                     );
                 }
             },
-            ListenConfig::new(clock, &NeverCancel),
+            ListenConfig::new(clock, &NeverCancel).with_no_success_grace(grace_budget),
         )
         .await
     };
 
     if let Some(err) = stream_error {
+        let is_limit = matches!(err, PortError::SubscriptionLimit { .. });
+        *state.stream_unavailable = !is_limit;
         return record_port_error(state.subscription_limit, err);
     }
     match listen_outcome {

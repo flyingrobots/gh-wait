@@ -9,9 +9,15 @@ repository.workspace = true
 
 [dependencies]
 gh-wait-domain = { path = "../gh-wait-domain" }
+tokio = { version = "1", default-features = false, features = ["signal", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
 
 [dev-dependencies]
+gh-wait-schema = { path = "../gh-wait-schema" }
 tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["rt", "test-util"] }
 
 [lints]
 workspace = true

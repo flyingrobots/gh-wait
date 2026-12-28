@@ -389,12 +389,15 @@ dependencies = [
 name = "gh-wait-adapters"
 version = "0.1.0"
 dependencies = [
+ "getrandom",
  "gh-wait-domain",
  "gh-wait-schema",
+ "jsonschema",
  "libc",
  "serde",
  "serde_json",
  "tempfile",
+ "time",
  "tokio",
 ]
 

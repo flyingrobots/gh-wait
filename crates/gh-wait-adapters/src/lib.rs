@@ -7,5 +7,7 @@
 
 pub mod gh_poll;
 pub mod gh_pr;
+pub mod human;
 pub mod os;
+pub mod parley;
 pub mod view_fs;

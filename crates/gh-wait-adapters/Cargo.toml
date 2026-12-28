@@ -7,5 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+gh-wait-domain = { path = "../gh-wait-domain" }
+
+[dev-dependencies]
+tempfile = "3"
+
 [lints]
 workspace = true

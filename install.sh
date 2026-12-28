@@ -203,7 +203,7 @@ HOME_DIR="$(canonicalize "$HOME")"
 
 # --- Destination checks. Nothing is written anywhere until all of these pass. -
 
-command -v bun >/dev/null 2>&1 || die "Bun is required to build gh-wait; install it from https://bun.sh"
+command -v cargo >/dev/null 2>&1 || die "Rust/Cargo is required to build gh-wait; install it from https://rustup.rs"
 command -v git >/dev/null 2>&1 || die "Git is required"
 STAMP="$(date -u +"%Y%m%dT%H%M%SZ")"
 
@@ -386,15 +386,12 @@ if [[ "$conflicts" -gt 0 ]]; then
   die "$conflicts skill conflict(s); nothing was installed"
 fi
 
-# --- Source checkout. This is the first write. --------------------------------
-# bun.lock pins parley-vous to one commit of its repository; bun install
-# fetches it (into Bun's cache and node_modules) like any other dependency.
+# --- Build into a staging directory beside the prefix. -----------------------
+# Cargo reads the checkout read-only (--locked) and writes build artifacts into
+# the staging directory (or CARGO_TARGET_DIR when the caller sets one), so the
+# source checkout is never modified.
 
 echo "[install] building from $REPO_DIR"
-(cd "$REPO_DIR" && bun install --frozen-lockfile </dev/null >/dev/null)
-
-# --- Build into a staging directory beside the prefix. -----------------------
-
 PARENT_DIR="$(dirname "$PREFIX")"
 mkdir -p "$PARENT_DIR"
 STAGE="$(mktemp -d "$PARENT_DIR/.gh-wait-stage.XXXXXX")"
@@ -432,17 +429,49 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# bun build --compile can leave a large .*.bun-build file in the directory it
-# runs from, so it runs in the staging directory and never in the checkout.
-# Each program is bundled in the checkout first: compiling the sources from
-# elsewhere would write the checkout's path into the binary.
+# Build both binaries with Cargo into the staging directory (or a caller-set
+# CARGO_TARGET_DIR) so the source checkout stays clean. Remap the checkout path
+# out of panic locations and strip symbols so installed binaries never embed
+# checkout paths.
 BUILD="$STAGE/.build"
+if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+  BUILD_TARGET_DIR="$(canonicalize "$CARGO_TARGET_DIR")"
+else
+  BUILD_TARGET_DIR="$BUILD"
+fi
 mkdir -p "$STAGE/bin" "$STAGE/skills" "$BUILD"
+
+sep=$'\x1f'
+remap_flag="--remap-path-prefix=$REPO_DIR=/gh-wait"
+if [[ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]]; then
+  encoded_rustflags="${CARGO_ENCODED_RUSTFLAGS}${sep}${remap_flag}"
+elif [[ -n "${RUSTFLAGS:-}" ]]; then
+  encoded_rustflags=""
+  read -r -a rustflags_arr <<<"$RUSTFLAGS"
+  for flag in ${rustflags_arr[@]+"${rustflags_arr[@]}"}; do
+    encoded_rustflags="${encoded_rustflags:+${encoded_rustflags}${sep}}${flag}"
+  done
+  encoded_rustflags="${encoded_rustflags:+${encoded_rustflags}${sep}}${remap_flag}"
+else
+  encoded_rustflags="$remap_flag"
+fi
+
+(
+  cd "$REPO_DIR" &&
+    CARGO_ENCODED_RUSTFLAGS="$encoded_rustflags" \
+    CARGO_PROFILE_RELEASE_STRIP="${CARGO_PROFILE_RELEASE_STRIP:-symbols}" \
+      cargo build \
+      --release \
+      --locked \
+      --quiet \
+      --target-dir "$BUILD_TARGET_DIR" \
+      --bin gh-wait \
+      --bin gh-wait-view \
+      </dev/null >/dev/null
+)
 for name in "${BINARIES[@]}"; do
-  (cd "$REPO_DIR" &&
-    bun build --target=bun "packages/$name/src/main.ts" --outfile "$BUILD/$name.js" </dev/null >/dev/null)
-  (cd "$BUILD" &&
-    bun build --compile "$name.js" --outfile "$STAGE/bin/$name" </dev/null >/dev/null)
+  cp "$BUILD_TARGET_DIR/release/$name" "$STAGE/bin/$name"
+  chmod 755 "$STAGE/bin/$name"
 done
 rm -rf "$BUILD"
 cp -R "$REPO_DIR/skills/gh-wait" "$STAGE/skills/gh-wait"
@@ -460,7 +489,17 @@ first_line() {
   die "the built gh-wait-view did not identify itself; nothing was installed"
 rm -rf "$SCRATCH"
 
-VERSION="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO_DIR/package.json" | head -n 1)"
+VERSION="$(awk '
+  /^\[workspace\.package\]/ { in_sec = 1; next }
+  /^\[/ { in_sec = 0 }
+  in_sec && /^[[:space:]]*version[[:space:]]*=/ {
+    sub(/^[^"'\'']*["'\'']/, "")
+    sub(/["'\''].*$/, "")
+    print
+    exit
+  }
+' "$REPO_DIR/Cargo.toml")"
+[[ -n "$VERSION" ]] || die "could not read [workspace.package] version from $REPO_DIR/Cargo.toml"
 COMMIT="$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
 DIRTY=false
 [[ -n "$(git -C "$REPO_DIR" status --porcelain 2>/dev/null)" ]] && DIRTY=true

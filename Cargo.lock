@@ -386,6 +386,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gh-wait"
+version = "0.1.0"
+dependencies = [
+ "gh-wait-adapters",
+ "gh-wait-domain",
+ "gh-wait-schema",
+ "jsonschema",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "gh-wait-adapters"
 version = "0.1.0"
 dependencies = [
@@ -398,19 +411,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "time",
- "tokio",
-]
-
-[[package]]
-name = "gh-wait-cli"
-version = "0.1.0"
-dependencies = [
- "gh-wait-adapters",
- "gh-wait-domain",
- "gh-wait-schema",
- "jsonschema",
- "serde_json",
- "tempfile",
  "tokio",
 ]
 

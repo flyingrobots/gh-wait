@@ -16,7 +16,8 @@ Draft 2020-12 JSON Schema for `gh-wait.snapshot` v1.1.0.
   `CliAction`, `CliArgs`, `CliDiagnostic`, `CliError`, `INVOCATION_SCHEMA_JSON`,
   `COMMAND_ARG_SCHEMAS`).
 - `SNAPSHOT_SCHEMA_REF`: `("gh-wait.snapshot", "1.1.0")`.
-- `SNAPSHOT_SCHEMA_JSON`: embedded `packages/gh-wait-schema/schemas/gh-wait.snapshot.schema.json`.
+- `SNAPSHOT_SCHEMA_JSON`: embedded `schemas/gh-wait.snapshot.schema.json`
+  (mirrored from `packages/gh-wait-schema/schemas/gh-wait.snapshot.schema.json`).
 - `snapshot_schema_ref()`: builds a `SchemaRef` for `gh-wait.snapshot` v1.1.0.
 
 ## Regeneration

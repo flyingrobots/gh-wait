@@ -1,16 +1,20 @@
 [package]
 name = "gh-wait-adapters"
-description = "IO, process, clock, signal, and filesystem adapters for gh-wait"
+description = "IO, process, clock, signal, and Parley-vous writer adapters for gh-wait"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["github", "cli", "parley-vous", "ndjson", "tokio"]
+categories = ["asynchronous", "command-line-utilities", "development-tools"]
+exclude = ["tests/*.rs", "tests/parley_support/**"]
 
 [dependencies]
 getrandom = { version = "0.4", default-features = false }
-gh-wait-domain = { path = "../gh-wait-domain" }
-gh-wait-schema = { path = "../gh-wait-schema" }
+gh-wait-domain = { workspace = true }
+gh-wait-schema = { workspace = true }
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 time = { version = "0.3", default-features = false, features = ["std", "local-offset"] }

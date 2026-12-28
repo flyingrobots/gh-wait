@@ -59,6 +59,50 @@ input ReviewArgs
   timeout: Int! = 1800 @flag(name: "--timeout")
 }
 
+"""Wait for a GitHub Actions workflow run to complete."""
+input RunArgs
+  @cliCommand(
+    name: "run"
+    intent: "Wait for a GitHub Actions workflow run to complete"
+    idempotent: true
+    network: true
+    emits: ["GhWaitSnapshot"]
+  ) {
+  url: String! @pos(index: 0)
+  timeout: Int! = 1800 @flag(name: "--timeout")
+  interval: Int! = 30 @flag(name: "--interval")
+}
+
+"""Wait for all check-runs on a commit to complete."""
+input CommitArgs
+  @cliCommand(
+    name: "commit"
+    intent: "Wait for all check-runs on a commit to complete"
+    idempotent: true
+    network: true
+    emits: ["GhWaitSnapshot"]
+  ) {
+  repo: String! @pos(index: 0)
+  sha: String! @flag(name: "--sha")
+  timeout: Int! = 1800 @flag(name: "--timeout")
+  interval: Int! = 30 @flag(name: "--interval")
+}
+
+"""Wait for a GitHub tag reference to appear."""
+input TagArgs
+  @cliCommand(
+    name: "tag"
+    intent: "Wait for a GitHub tag reference to appear"
+    idempotent: true
+    network: true
+    emits: ["GhWaitSnapshot"]
+  ) {
+  repo: String! @pos(index: 0)
+  tag: String! @pos(index: 1)
+  timeout: Int! = 1800 @flag(name: "--timeout")
+  interval: Int! = 30 @flag(name: "--interval")
+}
+
 """Inspect Parley-vous wait history beside an optional Taskalisk DAG."""
 input ViewArgs
   @cliCommand(

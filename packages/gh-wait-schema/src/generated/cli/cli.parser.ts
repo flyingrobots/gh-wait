@@ -5,9 +5,12 @@ import type { CliAction, CliArgs, CliDiagnostic, ParseResult } from "./cli.types
 const TOOL_VERSION = "0.1.0";
 
 const USAGE_BY_NODE = new Map<string, string>([
-  ["", "gh-wait 0.1.0\nWait for GitHub pull request checks or reviews, or view saved wait history\n\nUsage: gh-wait <command>\n\nCommands:\n  checks\n  review\n  view\n\nControls:\n  -h, --help\n  --version\n"],
+  ["", "gh-wait 0.1.0\nWait for GitHub pull request checks or reviews, or view saved wait history\n\nUsage: gh-wait <command>\n\nCommands:\n  checks\n  commit\n  review\n  run\n  tag\n  view\n\nControls:\n  -h, --help\n  --version\n"],
   ["checks", "gh-wait checks\nWait for all reported checks, and for each --expect NAME to report\nWait for all reported checks, and for each --expect NAME to report.\n\nUsage: gh-wait checks [OPTIONS] <url>\n\nArguments:\n  url: String (single, required)\n\nOptions:\n  --expect <String[]>\n  --head <String> [required]\n  --timeout <Int> [default: 1800]\n\nControls:\n  -h, --help\n"],
+  ["commit", "gh-wait commit\nWait for all check-runs on a commit to complete\nWait for all check-runs on a commit to complete.\n\nUsage: gh-wait commit [OPTIONS] <repo>\n\nArguments:\n  repo: String (single, required)\n\nOptions:\n  --interval <Int> [default: 30]\n  --sha <String> [required]\n  --timeout <Int> [default: 1800]\n\nControls:\n  -h, --help\n"],
   ["review", "gh-wait review\nWait for a submitted review on this commit\nWait for a submitted review on this commit.\n\nUsage: gh-wait review [OPTIONS] <url>\n\nArguments:\n  url: String (single, required)\n\nOptions:\n  --by <String> [required]\n  --head <String> [required]\n  --timeout <Int> [default: 1800]\n\nControls:\n  -h, --help\n"],
+  ["run", "gh-wait run\nWait for a GitHub Actions workflow run to complete\nWait for a GitHub Actions workflow run to complete.\n\nUsage: gh-wait run [OPTIONS] <url>\n\nArguments:\n  url: String (single, required)\n\nOptions:\n  --interval <Int> [default: 30]\n  --timeout <Int> [default: 1800]\n\nControls:\n  -h, --help\n"],
+  ["tag", "gh-wait tag\nWait for a GitHub tag reference to appear\nWait for a GitHub tag reference to appear.\n\nUsage: gh-wait tag [OPTIONS] <repo> <tag>\n\nArguments:\n  repo: String (single, required)\n  tag: String (single, required)\n\nOptions:\n  --interval <Int> [default: 30]\n  --timeout <Int> [default: 1800]\n\nControls:\n  -h, --help\n"],
   ["view", "gh-wait view\nRead saved wait events beside an optional Taskalisk dependency graph\nInspect Parley-vous wait history beside an optional Taskalisk DAG.\n\nUsage: gh-wait view [OPTIONS]\n\nOptions:\n  --dag <String>\n  --focus <String>\n  --history <String>\n\nControls:\n  -h, --help\n"],
 ]);
 
@@ -95,6 +98,31 @@ const COMMANDS = new Map<string, CommandDef>([
     ];
     return { id: "checks", positionals, flagsByLong, flagsByShort, flagsSorted, exclusiveGroups, defaults };
   })()],
+  ["commit", (() => {
+    const positionals: readonly PositionalDef[] = [
+      { name: "repo", rest: false, required: true, valueKind: "String", expectedType: "String" },
+    ];
+    const flagsSorted: readonly FlagDef[] = [
+      { name: "interval", long: "--interval", short: null, isBoolean: false, isList: false, requiredWithoutDefault: false, valueKind: "Int", expectedType: "Int" },
+      { name: "sha", long: "--sha", short: null, isBoolean: false, isList: false, requiredWithoutDefault: true, valueKind: "String", expectedType: "String" },
+      { name: "timeout", long: "--timeout", short: null, isBoolean: false, isList: false, requiredWithoutDefault: false, valueKind: "Int", expectedType: "Int" },
+    ];
+    const flagsByLong = new Map<string, FlagDef>();
+    const flagsByShort = new Map<string, FlagDef>();
+    for (const f of flagsSorted) {
+      flagsByLong.set(f.long, f);
+      if (f.short !== null) {
+        flagsByShort.set(f.short, f);
+      }
+    }
+    const exclusiveGroups: readonly ExclusiveGroupDef[] = [
+    ];
+    const defaults: readonly DefaultEntry[] = [
+      { name: "interval", value: 30 },
+      { name: "timeout", value: 1800 },
+    ];
+    return { id: "commit", positionals, flagsByLong, flagsByShort, flagsSorted, exclusiveGroups, defaults };
+  })()],
   ["review", (() => {
     const positionals: readonly PositionalDef[] = [
       { name: "url", rest: false, required: true, valueKind: "String", expectedType: "String" },
@@ -118,6 +146,55 @@ const COMMANDS = new Map<string, CommandDef>([
       { name: "timeout", value: 1800 },
     ];
     return { id: "review", positionals, flagsByLong, flagsByShort, flagsSorted, exclusiveGroups, defaults };
+  })()],
+  ["run", (() => {
+    const positionals: readonly PositionalDef[] = [
+      { name: "url", rest: false, required: true, valueKind: "String", expectedType: "String" },
+    ];
+    const flagsSorted: readonly FlagDef[] = [
+      { name: "interval", long: "--interval", short: null, isBoolean: false, isList: false, requiredWithoutDefault: false, valueKind: "Int", expectedType: "Int" },
+      { name: "timeout", long: "--timeout", short: null, isBoolean: false, isList: false, requiredWithoutDefault: false, valueKind: "Int", expectedType: "Int" },
+    ];
+    const flagsByLong = new Map<string, FlagDef>();
+    const flagsByShort = new Map<string, FlagDef>();
+    for (const f of flagsSorted) {
+      flagsByLong.set(f.long, f);
+      if (f.short !== null) {
+        flagsByShort.set(f.short, f);
+      }
+    }
+    const exclusiveGroups: readonly ExclusiveGroupDef[] = [
+    ];
+    const defaults: readonly DefaultEntry[] = [
+      { name: "interval", value: 30 },
+      { name: "timeout", value: 1800 },
+    ];
+    return { id: "run", positionals, flagsByLong, flagsByShort, flagsSorted, exclusiveGroups, defaults };
+  })()],
+  ["tag", (() => {
+    const positionals: readonly PositionalDef[] = [
+      { name: "repo", rest: false, required: true, valueKind: "String", expectedType: "String" },
+      { name: "tag", rest: false, required: true, valueKind: "String", expectedType: "String" },
+    ];
+    const flagsSorted: readonly FlagDef[] = [
+      { name: "interval", long: "--interval", short: null, isBoolean: false, isList: false, requiredWithoutDefault: false, valueKind: "Int", expectedType: "Int" },
+      { name: "timeout", long: "--timeout", short: null, isBoolean: false, isList: false, requiredWithoutDefault: false, valueKind: "Int", expectedType: "Int" },
+    ];
+    const flagsByLong = new Map<string, FlagDef>();
+    const flagsByShort = new Map<string, FlagDef>();
+    for (const f of flagsSorted) {
+      flagsByLong.set(f.long, f);
+      if (f.short !== null) {
+        flagsByShort.set(f.short, f);
+      }
+    }
+    const exclusiveGroups: readonly ExclusiveGroupDef[] = [
+    ];
+    const defaults: readonly DefaultEntry[] = [
+      { name: "interval", value: 30 },
+      { name: "timeout", value: 1800 },
+    ];
+    return { id: "tag", positionals, flagsByLong, flagsByShort, flagsSorted, exclusiveGroups, defaults };
   })()],
   ["view", (() => {
     const positionals: readonly PositionalDef[] = [
@@ -147,7 +224,10 @@ const COMMAND_TREE: BranchNode = {
   kind: "branch",
   children: new Map<string, BranchNode | string>([
     ["checks", "checks"],
+    ["commit", "commit"],
     ["review", "review"],
+    ["run", "run"],
+    ["tag", "tag"],
     ["view", "view"],
   ]),
 };

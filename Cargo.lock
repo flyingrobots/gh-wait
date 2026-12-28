@@ -391,6 +391,7 @@ version = "0.1.0"
 dependencies = [
  "gh-wait-domain",
  "gh-wait-schema",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

@@ -11,11 +11,15 @@ repository.workspace = true
 gh-wait-domain = { path = "../gh-wait-domain" }
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
-tokio = { version = "1", default-features = false, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "process", "rt", "signal", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
 
 [dev-dependencies]
 gh-wait-schema = { path = "../gh-wait-schema" }
 tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "test-util", "time"] }
 
 [lints]
 workspace = true

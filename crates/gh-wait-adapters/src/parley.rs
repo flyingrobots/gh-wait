@@ -603,17 +603,20 @@ impl<Out: LineSink, Err: LineSink> ParleyWriter<Out, Err> {
         if targets.stdout {
             let text = self.format_stream_output(&record, &json_line);
             if !text.is_empty() {
-                let _ = self.write_sink(SinkKind::Stdout, &text, defer_failures);
+                let _ = self.write_sink(SinkKind::Stdout, &text, true);
             }
         }
         if targets.stderr {
             let text = self.format_stream_output(&record, &json_line);
             if !text.is_empty() {
-                let _ = self.write_sink(SinkKind::Stderr, &text, defer_failures);
+                let _ = self.write_sink(SinkKind::Stderr, &text, true);
             }
         }
         if targets.receipt {
-            let _ = self.write_sink(SinkKind::Receipt, &json_line, defer_failures);
+            let _ = self.write_sink(SinkKind::Receipt, &json_line, true);
+        }
+        if !defer_failures {
+            self.flush_deferred_failures();
         }
 
         let unique_pointers: BTreeSet<String> = found.into_iter().collect();
@@ -728,6 +731,29 @@ impl<Out: LineSink, Err: LineSink> ParleyWriter<Out, Err> {
                 false
             }
         }
+    }
+
+    fn build_end_record(&self, t: i64, seq: i64, status: u8) -> (Value, String) {
+        let mut raw_body = Map::new();
+        raw_body.insert("status".to_owned(), Value::Number(status.into()));
+        raw_body.insert(
+            "receipt".to_owned(),
+            Value::String(self.receipt_path.display().to_string()),
+        );
+        raw_body.insert("redacted".to_owned(), Value::Bool(self.redacted_any));
+        let mut ignored_found = Vec::new();
+        let scrubbed_body = match scrub_value(
+            &Value::Object(raw_body),
+            &self.secrets,
+            ScrubOptions::writer_record(&[]),
+            &mut ignored_found,
+        ) {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        let record = build_envelope("end", t, seq, &self.run_id, SCHEMA_END, scrubbed_body);
+        let json_line = serialize_json_line(&record);
+        (record, json_line)
     }
 
     fn flush_deferred_failures(&mut self) {
@@ -881,25 +907,7 @@ impl<Out: LineSink, Err: LineSink> ParleySinkPort for ParleyWriter<Out, Err> {
 
         let seq = self.next_seq();
         let t = self.now();
-        let mut raw_body = Map::new();
-        raw_body.insert("status".to_owned(), Value::Number(status.into()));
-        raw_body.insert(
-            "receipt".to_owned(),
-            Value::String(self.receipt_path.display().to_string()),
-        );
-        raw_body.insert("redacted".to_owned(), Value::Bool(self.redacted_any));
-        let mut ignored_found = Vec::new();
-        let scrubbed_body = match scrub_value(
-            &Value::Object(raw_body),
-            &self.secrets,
-            ScrubOptions::writer_record(&[]),
-            &mut ignored_found,
-        ) {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
-        let record = build_envelope("end", t, seq, &self.run_id, SCHEMA_END, scrubbed_body);
-        let json_line = serialize_json_line(&record);
+        let (record, mut json_line) = self.build_end_record(t, seq, status);
 
         self.phase = RunPhase::Ended(status);
         let out_text = self.format_stream_output(&record, &json_line);
@@ -908,6 +916,10 @@ impl<Out: LineSink, Err: LineSink> ParleySinkPort for ParleyWriter<Out, Err> {
         } else {
             self.write_sink(SinkKind::Stdout, &out_text, false)
         };
+        if !ok_out && status != EXIT_PROTOCOL_FAILED {
+            status = EXIT_PROTOCOL_FAILED;
+            (_, json_line) = self.build_end_record(t, seq, status);
+        }
         let ok_rec = self.write_sink(SinkKind::Receipt, &json_line, false);
         let close_ok = self
             .receipt_file

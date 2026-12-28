@@ -213,13 +213,13 @@ fn has_ended(path: &Path) -> bool {
     if file.take(to_read).read_to_end(&mut buf).is_err() {
         return false;
     }
-    let Ok(text) = String::from_utf8(buf) else {
+    let Some(without_nl) = buf.strip_suffix(b"\n") else {
         return false;
     };
-    let Some(without_nl) = text.strip_suffix('\n') else {
+    let last_line_bytes = without_nl.rsplit(|&b| b == b'\n').next().unwrap_or(b"");
+    let Ok(last_line) = core::str::from_utf8(last_line_bytes) else {
         return false;
     };
-    let last_line = without_nl.rsplit('\n').next().unwrap_or("");
     serde_json::from_str::<Value>(last_line)
         .ok()
         .and_then(|val| val.get("event").and_then(Value::as_str).map(str::to_owned))

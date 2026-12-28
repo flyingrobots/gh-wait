@@ -16,6 +16,7 @@ mod parley_support;
 
 use core::fmt::Write as _;
 use std::fs::{self, FileTimes};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -24,8 +25,8 @@ use std::sync::{
 use std::time::{Duration, UNIX_EPOCH};
 
 use gh_wait_adapters::parley::{
-    BufferSink, DEFAULT_RETENTION_COUNT, HISTORY_DAYS_ENV, HISTORY_ENV, ParleyWriter, RunMode,
-    is_valid_ulid,
+    BufferSink, DEFAULT_RETENTION_COUNT, HISTORY_DAYS_ENV, HISTORY_ENV, LineSink, ParleyWriter,
+    RunMode, is_valid_ulid,
 };
 use gh_wait_domain::clock::TimestampMs;
 use gh_wait_domain::listen::SleepPort;
@@ -847,4 +848,233 @@ fn generates_recovery_replay_compatible_checks_and_review_histories() {
         )
         .unwrap();
     }
+}
+
+struct FailAfterNSink {
+    remaining_ok: usize,
+    content: String,
+}
+
+impl FailAfterNSink {
+    fn new(remaining_ok: usize) -> Self {
+        Self {
+            remaining_ok,
+            content: String::new(),
+        }
+    }
+}
+
+impl LineSink for FailAfterNSink {
+    fn write_line(&mut self, text: &str) -> io::Result<()> {
+        if self.remaining_ok == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "simulated broken stdout pipe",
+            ));
+        }
+        self.remaining_ok -= 1;
+        self.content.push_str(text);
+        Ok(())
+    }
+}
+
+#[test]
+fn stdout_failure_on_result_preserves_monotonic_receipt_sequence() {
+    let schemas = SchemaRegistry::load();
+    let temp = TempDir::new().unwrap();
+    let history_dir = temp.path().join("history");
+    fs::create_dir_all(temp.path().join("work")).unwrap();
+
+    // Succeed on `run` (line 1), fail on `result` (line 2).
+    let cfg = base_config(temp.path(), Some(&history_dir));
+    let mut writer = ParleyWriter::start(cfg, FailAfterNSink::new(1), BufferSink::new())
+        .expect("start must succeed while stdout still accepts `run`");
+    let receipt_path = writer.receipt_path().to_path_buf();
+
+    writer.result(&waiting_payload());
+    assert_eq!(writer.end(0), 4);
+
+    let (_, stderr) = writer.into_sinks();
+    let stderr_records = schemas.validate_ndjson("stderr", stderr.as_str());
+    assert!(
+        stderr_records
+            .iter()
+            .any(|r| r["event"] == "error" && r["code"] == "sink.write_failed")
+    );
+
+    let receipt_records = schemas.validate_ndjson(
+        "receipt",
+        &fs::read_to_string(&receipt_path).expect("receipt must exist"),
+    );
+    let seqs: Vec<i64> = receipt_records
+        .iter()
+        .map(|r| r["seq"].as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        seqs,
+        vec![1, 2, 3, 4],
+        "receipt seqs must stay strictly monotonic when stdout fails mid-record: {receipt_records:?}"
+    );
+    let events: Vec<&str> = receipt_records
+        .iter()
+        .map(|r| r["event"].as_str().unwrap())
+        .collect();
+    assert_eq!(events, vec!["receipt.head", "result", "error", "end"]);
+    assert_eq!(receipt_records[2]["code"], "sink.write_failed");
+    assert_eq!(receipt_records[3]["status"], 4);
+}
+
+#[test]
+fn stdout_failure_on_end_persists_status_4_in_receipt_and_history() {
+    let schemas = SchemaRegistry::load();
+    let temp = TempDir::new().unwrap();
+    let history_dir = temp.path().join("history");
+    fs::create_dir_all(temp.path().join("work")).unwrap();
+
+    // Succeed on `run` (line 1) and `result` (line 2), fail on `end` (line 3).
+    let cfg = base_config(temp.path(), Some(&history_dir));
+    let mut writer = ParleyWriter::start(cfg, FailAfterNSink::new(2), BufferSink::new())
+        .expect("start must succeed");
+    let receipt_path = writer.receipt_path().to_path_buf();
+    let history_path = writer
+        .history_path()
+        .expect("history must be active")
+        .to_path_buf();
+
+    writer.result(&passed_payload());
+    assert_eq!(
+        writer.end(0),
+        4,
+        "stdout failure on final `end` must return protocol failure exit 4"
+    );
+
+    let receipt_records = schemas.validate_ndjson(
+        "receipt",
+        &fs::read_to_string(&receipt_path).expect("receipt must exist"),
+    );
+    let history_records = schemas.validate_ndjson(
+        "history",
+        &fs::read_to_string(&history_path).expect("history must exist"),
+    );
+    let receipt_end = receipt_records.last().expect("receipt must end with `end`");
+    let history_end = history_records.last().expect("history must end with `end`");
+    assert_eq!(receipt_end["event"], "end");
+    assert_eq!(
+        receipt_end["status"], 4,
+        "persisted receipt `end.status` must match returned exit code 4"
+    );
+    assert_eq!(history_end["event"], "end");
+    assert_eq!(
+        history_end["status"], 4,
+        "persisted history `end.status` must match returned exit code 4"
+    );
+}
+
+#[test]
+fn retention_detects_completed_receipt_when_tail_window_splits_multibyte_utf8() {
+    let temp = TempDir::new().unwrap();
+    let parley_dir = temp.path().join("work/.parley-vous");
+    let receipt_dir = parley_dir.join("receipts");
+    fs::create_dir_all(&receipt_dir).unwrap();
+    fs::write(parley_dir.join(".gitignore"), "*\n").unwrap();
+
+    let now_secs = u64::try_from(FIXED_TIME_MS / 1_000).unwrap();
+    // Create 100 completed receipts newer than our multibyte-boundary receipt so
+    // the multibyte receipt is the oldest completed gh-wait receipt (101st) and
+    // must be pruned when the new run starts — UNLESS `has_ended` wrongly
+    // classifies it as a young in-flight receipt!
+    for idx in 1..=DEFAULT_RETENTION_COUNT {
+        let run_id = format!("01J0000000000000000000{idx:04}");
+        let mtime = now_secs - 200 + u64::try_from(idx).unwrap();
+        write_fake_receipt(&receipt_dir, &run_id, "gh-wait", true, mtime, false);
+    }
+
+    let utf8_run_id = "01J000000000000000000UTF80";
+    let utf8_path = receipt_dir.join(format!("{utf8_run_id}.jsonl"));
+    let head = json!({
+        "event": "receipt.head",
+        "t": 1_766_900_000_000_i64,
+        "seq": 1,
+        "run": utf8_run_id,
+        "tool": "gh-wait",
+        "v": "0.1.0",
+        "argv": ["gh-wait"],
+        "resolved": {},
+        "inputs": [],
+        "_schema": { "id": "parley-vous.receipt.head", "version": "1.0.0" }
+    })
+    .to_string();
+    let end = json!({
+        "event": "end",
+        "t": 1_766_900_001_000_i64,
+        "seq": 3,
+        "run": utf8_run_id,
+        "status": 0,
+        "receipt": utf8_path.display().to_string(),
+        "redacted": false,
+        "_schema": { "id": "parley-vous.end", "version": "1.0.0" }
+    })
+    .to_string();
+
+    // Build a middle line filled with 2-byte UTF-8 'é' characters so that the
+    // final 8,192-byte tail read starts squarely on a UTF-8 continuation byte.
+    let mut body = String::new();
+    body.push_str(&head);
+    body.push('\n');
+    let middle_prefix = r#"{"event":"receipt.step","t":1766900000500,"seq":2,"run":"01J000000000000000000UTF80","decision":""#;
+    let middle_suffix = r#"","_schema":{"id":"parley-vous.receipt.step","version":"1.0.0"}}"#;
+    // Choose filler length so total_len > 8192 and `total_len - 8192` lands on
+    // the second byte of a 2-byte 'é' (0xC3 0xA9).
+    let base_without_filler =
+        body.len() + middle_prefix.len() + middle_suffix.len() + 1 + end.len() + 1;
+    let filler_chars = 4_200_usize;
+    let offset_lands_mid_utf8 = |chars: usize| -> bool {
+        let total = base_without_filler + chars * 2;
+        if total <= 8_192 {
+            return false;
+        }
+        let tail_start = total - 8_192;
+        let filler_start = body.len() + middle_prefix.len();
+        let filler_end = filler_start + chars * 2;
+        tail_start > filler_start && tail_start < filler_end && (tail_start - filler_start) % 2 == 1
+    };
+    let needs_shift = !offset_lands_mid_utf8(filler_chars);
+    body.push_str(middle_prefix);
+    if needs_shift {
+        // Shift parity by 1 ASCII byte in the decision field so the boundary
+        // splits an 'é' character.
+        body.push('x');
+    }
+    for _ in 0..filler_chars {
+        body.push('é');
+    }
+    body.push_str(middle_suffix);
+    body.push('\n');
+    body.push_str(&end);
+    body.push('\n');
+
+    let tail_start = body.len() - 8_192;
+    assert!(
+        !body.is_char_boundary(tail_start),
+        "test fixture must split a multi-byte UTF-8 character at the 8192-byte tail offset"
+    );
+    // Keep mtime within the 24h incomplete grace window (e.g. 10 minutes ago)
+    // so the file is only pruned if `has_ended` recognizes it as completed.
+    fs::write(&utf8_path, &body).unwrap();
+    let ts = UNIX_EPOCH + Duration::from_secs(now_secs - 600);
+    let file = fs::OpenOptions::new().write(true).open(&utf8_path).unwrap();
+    file.set_times(FileTimes::new().set_modified(ts)).unwrap();
+
+    let mut writer = ParleyWriter::start(
+        base_config(temp.path(), None),
+        BufferSink::new(),
+        BufferSink::new(),
+    )
+    .unwrap();
+    assert_eq!(writer.end(0), 0);
+
+    assert!(
+        !utf8_path.exists(),
+        "completed receipt whose 8192-byte tail splits a multi-byte UTF-8 char must be recognized as ended and pruned"
+    );
 }

@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dir, "..");
 const SHA = "a".repeat(40);
@@ -582,6 +582,47 @@ describe("isolated npm consumer installation on Node 22+ (#21, #54)", () => {
           currentScriptPath: join(localBin, "gh-wait-view"),
         }),
       ).toThrow(ViewBinaryNotFoundError);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  test("resolves relative PATH entries to absolute paths so launching with a different cwd succeeds (#54)", async () => {
+    const { resolveGhWaitBinary, runGhWait } =
+      await import("../packages/gh-wait/src/launcher.ts");
+    const { resolveGhWaitViewBinary, runGhWaitView } =
+      await import("../packages/gh-wait-view/src/launcher.ts");
+
+    const work = mkdtempSync(join(tmpdir(), "gh-wait-rel-path-"));
+    try {
+      const nativeBin = join(work, "bin");
+      const childCwd = join(work, "other-cwd");
+      mkdirSync(nativeBin);
+      mkdirSync(childCwd);
+
+      for (const binName of ["gh-wait", "gh-wait-view"]) {
+        const exe = join(nativeBin, binName);
+        writeFileSync(exe, "#!/bin/sh\nexit 0\n", "utf8");
+        chmodSync(exe, 0o755);
+      }
+
+      const relPathEntry = relative(process.cwd(), nativeBin);
+      expect(isAbsolute(relPathEntry)).toBe(false);
+
+      const env = { PATH: relPathEntry };
+      const waitResolved = resolveGhWaitBinary({ env });
+      const viewResolved = resolveGhWaitViewBinary({ env });
+      expect(isAbsolute(waitResolved.path)).toBe(true);
+      expect(isAbsolute(viewResolved.path)).toBe(true);
+      expect(waitResolved.path).toBe(resolve(nativeBin, "gh-wait"));
+      expect(viewResolved.path).toBe(resolve(nativeBin, "gh-wait-view"));
+
+      await expect(
+        runGhWait([], { env, cwd: childCwd, stdio: "ignore" }),
+      ).resolves.toBe(0);
+      await expect(
+        runGhWaitView([], { env, cwd: childCwd, stdio: "ignore" }),
+      ).resolves.toBe(0);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

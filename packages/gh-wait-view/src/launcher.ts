@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { constants as osConstants } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Environment variable that overrides the native `gh-wait-view` binary path. */
@@ -168,7 +168,7 @@ function resolveFromPath(
     if (!dir) {
       continue;
     }
-    const candidate = join(dir, binaryFile);
+    const candidate = resolve(dir, binaryFile);
     if (!isExecutableFile(candidate)) {
       continue;
     }

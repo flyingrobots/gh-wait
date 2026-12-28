@@ -8,8 +8,20 @@ Shared Wesley-generated TypeScript types, CLI argument parser, and `gh-wait.snap
 
 ## Install
 
+From npm:
+
 ```sh
 npm install @flyingrobots/gh-wait-schema
+```
+
+From JSR:
+
+```sh
+npx jsr add @flyingrobots/gh-wait-schema
+# or with Bun
+bunx jsr add @flyingrobots/gh-wait-schema
+# or with Deno
+deno add jsr:@flyingrobots/gh-wait-schema
 ```
 
 ## Usage

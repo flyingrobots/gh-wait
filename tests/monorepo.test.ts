@@ -22,6 +22,9 @@ function copyPackageManifests(): string {
   const dir = mkdtempSync(join(tmpdir(), "gh-wait-versions-test-"));
   for (const rel of [
     "package.json",
+    "Cargo.toml",
+    "Cargo.lock",
+    "packages/gh-wait-schema/jsr.json",
     ...PACKAGES.map((p) => `${p}/package.json`),
   ]) {
     const dest = join(dir, rel);
@@ -60,6 +63,82 @@ describe("monorepo lock-step versioning and shared schema package", () => {
       expect(
         problems.every((p) => p.path === "packages/gh-wait-view/package.json"),
       ).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("checkLockstep catches version drift in Cargo.toml and packages/gh-wait-schema/jsr.json", () => {
+    const dir = copyPackageManifests();
+    try {
+      setLockstep(dir, "0.2.0");
+      expect(checkLockstep(dir)).toEqual([]);
+
+      const jsrPath = join(dir, "packages/gh-wait-schema/jsr.json");
+      const jsr = JSON.parse(readFileSync(jsrPath, "utf8")) as {
+        version: string;
+      };
+      jsr.version = "0.2.1";
+      writeFileSync(jsrPath, JSON.stringify(jsr, null, 2) + "\n", "utf8");
+
+      const cargoPath = join(dir, "Cargo.toml");
+      const cargo = readFileSync(cargoPath, "utf8").replace(
+        'version = "0.2.0"',
+        'version = "0.2.2"',
+      );
+      writeFileSync(cargoPath, cargo, "utf8");
+
+      const problems = checkLockstep(dir);
+      expect(problems.map((p) => p.path).sort()).toEqual([
+        "Cargo.toml",
+        "packages/gh-wait-schema/jsr.json",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("setLockstep refreshes Cargo.lock workspace package versions and checkLockstep catches Cargo.lock drift", () => {
+    const dir = copyPackageManifests();
+    try {
+      const updated = setLockstep(dir, "0.2.0");
+      expect(updated).toContain("Cargo.lock");
+      expect(checkLockstep(dir)).toEqual([]);
+
+      const lockPath = join(dir, "Cargo.lock");
+      const lock = readFileSync(lockPath, "utf8");
+      expect(lock).toContain('name = "gh-wait-domain"\nversion = "0.2.0"');
+
+      // Mutate one workspace entry in Cargo.lock and confirm checkLockstep flags it.
+      writeFileSync(
+        lockPath,
+        lock.replace(
+          'name = "gh-wait-domain"\nversion = "0.2.0"',
+          'name = "gh-wait-domain"\nversion = "0.1.0"',
+        ),
+        "utf8",
+      );
+      const problems = checkLockstep(dir);
+      expect(problems.some((p) => p.path === "Cargo.lock")).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("setLockstep updates single-quoted TOML version assignments in Cargo.toml", () => {
+    const dir = copyPackageManifests();
+    try {
+      const cargoPath = join(dir, "Cargo.toml");
+      const singleQuoted = readFileSync(cargoPath, "utf8").replace(
+        'version = "0.1.0"',
+        "version = '0.1.0'",
+      );
+      writeFileSync(cargoPath, singleQuoted, "utf8");
+      expect(checkLockstep(dir)).toEqual([]);
+
+      setLockstep(dir, "0.2.0");
+      expect(checkLockstep(dir)).toEqual([]);
+      expect(readFileSync(cargoPath, "utf8")).toContain('version = "0.2.0"');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

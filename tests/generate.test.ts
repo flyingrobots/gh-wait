@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,11 +19,18 @@ import {
   MANIFEST,
   MESSAGES_TS,
   readConfig,
+  RUST_DIR,
   SCHEMAS_DIR,
   SDL,
+  writeGenerated,
 } from "../scripts/generate.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
+const RUST_ARTIFACTS = [
+  `${RUST_DIR}/messages.rs`,
+  `${RUST_DIR}/cli/cli.rs`,
+  `${RUST_DIR}/cli/cli.provenance.json`,
+] as const;
 
 function copyFixtureTree(): string {
   const dir = mkdtempSync(join(tmpdir(), "gh-wait-gen-test-"));
@@ -37,12 +46,23 @@ function copyFixtureTree(): string {
     `${CLI_DIR}/cli.provenance.json`,
     `${CLI_DIR}/cli.schemas.ts`,
     `${CLI_DIR}/cli.types.ts`,
+    ...RUST_ARTIFACTS,
   ]) {
     const dest = join(dir, rel);
     mkdirSync(dirname(dest), { recursive: true });
     cpSync(join(ROOT, rel), dest);
   }
   return dir;
+}
+
+function flipFirstByte(filePath: string): void {
+  const bytes = Buffer.from(readFileSync(filePath));
+  if (bytes.length === 0) {
+    writeFileSync(filePath, Buffer.from([0x20]));
+    return;
+  }
+  bytes[0] = bytes[0]! ^ 0x01;
+  writeFileSync(filePath, bytes);
 }
 
 describe("schema generation toolchain", () => {
@@ -83,6 +103,95 @@ describe("schema generation toolchain", () => {
     expect(dockerfile).toContain(
       'RUN --network=none test "$(ls /sys/class/net)" = lo',
     );
+    expect(dockerfile).toContain(
+      "wesley-parley-vous rust --ir ir.json --out out/rust/messages.rs",
+    );
+    expect(dockerfile).toContain(
+      "wesley-cli generate spec/gh-wait-cli.graphql --target rust --out-dir out/rust/cli",
+    );
+    expect(dockerfile).not.toContain("--parley-vous");
+  });
+
+  test("manifest records generated Rust artifacts and each file exists on disk", () => {
+    const manifest = JSON.parse(readFileSync(join(ROOT, MANIFEST), "utf8")) as {
+      rust?: Record<string, string>;
+    };
+    expect(manifest.rust).toBeDefined();
+    expect(Object.keys(manifest.rust ?? {}).sort()).toEqual(
+      [...RUST_ARTIFACTS].sort(),
+    );
+    for (const rel of RUST_ARTIFACTS) {
+      expect(existsSync(join(ROOT, rel)), rel).toBe(true);
+    }
+  });
+
+  test("checkFresh flags 1-byte mutation, deletion, symlink, and unrecorded files under generated Rust outputs", () => {
+    const cases: Array<{
+      name: string;
+      mutate: (dir: string) => void;
+      expectedCode: string;
+    }> = [
+      {
+        name: "1-byte mutation in generated messages.rs",
+        mutate: (dir) => flipFirstByte(join(dir, RUST_DIR, "messages.rs")),
+        expectedCode: "rust.stale",
+      },
+      {
+        name: "1-byte mutation in generated cli/cli.rs",
+        mutate: (dir) => flipFirstByte(join(dir, RUST_DIR, "cli", "cli.rs")),
+        expectedCode: "rust.stale",
+      },
+      {
+        name: "1-byte mutation in generated cli/cli.provenance.json",
+        mutate: (dir) =>
+          flipFirstByte(join(dir, RUST_DIR, "cli", "cli.provenance.json")),
+        expectedCode: "rust.stale",
+      },
+      {
+        name: "missing generated messages.rs",
+        mutate: (dir) => rmSync(join(dir, RUST_DIR, "messages.rs")),
+        expectedCode: "rust.missing",
+      },
+      {
+        name: "unrecorded top-level Rust file",
+        mutate: (dir) => {
+          const path = join(dir, RUST_DIR, "rogue.rs");
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, "// rogue\n");
+        },
+        expectedCode: "rust.unrecorded",
+      },
+      {
+        name: "unrecorded nested Rust file under cli/",
+        mutate: (dir) => {
+          const path = join(dir, RUST_DIR, "cli", "rogue.rs");
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, "// rogue\n");
+        },
+        expectedCode: "rust.unrecorded",
+      },
+      {
+        name: "symlinked generated Rust file",
+        mutate: (dir) => {
+          const target = join(dir, RUST_DIR, "messages.rs");
+          if (existsSync(target)) rmSync(target);
+          mkdirSync(dirname(target), { recursive: true });
+          symlinkSync(join(dir, SDL), target);
+        },
+        expectedCode: "rust.symlink",
+      },
+    ];
+
+    for (const c of cases) {
+      const dir = copyFixtureTree();
+      try {
+        c.mutate(dir);
+        const codes = checkFresh(dir).map((p) => p.code);
+        expect(codes, c.name).toContain(c.expectedCode);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
   });
 
   test("checkFresh flags hand-edited SDL, CLI SDL, schema, TypeScript, CLI parser, Dockerfile, config, and extra files", () => {
@@ -166,5 +275,53 @@ describe("schema generation toolchain", () => {
         rmSync(dir, { recursive: true, force: true });
       }
     }
+  });
+
+  test("writeGenerated refuses symlinked Rust destination without overwriting its target", () => {
+    const dir = copyFixtureTree();
+    try {
+      const originalSdl = readFileSync(join(dir, SDL), "utf8");
+      const messagesPath = join(dir, RUST_DIR, "messages.rs");
+      rmSync(messagesPath);
+      symlinkSync(join(dir, SDL), messagesPath);
+
+      expect(() =>
+        writeGenerated(dir, {
+          sdl: readFileSync(join(dir, SDL)),
+          cliSdl: readFileSync(join(dir, CLI_SDL)),
+          dockerfile: readFileSync(join(dir, DOCKERFILE)),
+          generators: {
+            wesley: "0.3.0-alpha.4",
+            wesleyParleyVous: "0.1.0-alpha.3",
+            wesleyCliRev: "d64d694da7705982029a820ee00281ed28ab339c",
+          },
+          schemas: {
+            [`${SCHEMAS_DIR}/gh-wait.snapshot.schema.json`]:
+              Buffer.from("{}\n"),
+          },
+          typescript: Buffer.from("// ts\n"),
+          cli: { [`${CLI_DIR}/cli.parser.ts`]: Buffer.from("// cli\n") },
+          rust: {
+            [`${RUST_DIR}/messages.rs`]: Buffer.from("// overwritten\n"),
+          },
+        }),
+      ).toThrow(/symlink/);
+
+      expect(readFileSync(join(dir, SDL), "utf8")).toBe(originalSdl);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("Dockerfile.npm copies crates/gh-wait-schema/src/generated before offline generate:check", () => {
+    const dockerfileNpm = readFileSync(join(ROOT, "Dockerfile.npm"), "utf8");
+    const copyIdx = dockerfileNpm.indexOf(
+      "COPY crates/gh-wait-schema/src/generated ./crates/gh-wait-schema/src/generated",
+    );
+    const checkIdx = dockerfileNpm.indexOf(
+      "bun run generate:check -- --offline",
+    );
+    expect(copyIdx).toBeGreaterThan(-1);
+    expect(checkIdx).toBeGreaterThan(copyIdx);
   });
 });

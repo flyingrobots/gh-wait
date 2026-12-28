@@ -20,7 +20,6 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "bun": "./src/index.ts",
       "default": "./dist/index.js"
     },
     "./snapshot.schema.json": "./schemas/gh-wait.snapshot.schema.json"

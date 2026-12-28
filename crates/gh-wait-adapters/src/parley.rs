@@ -1013,7 +1013,7 @@ fn detect_redaction_conflict(
             validate_snapshot_payload(before),
             validate_snapshot_payload(after),
         )
-    } else if schema_ref == SCHEMA_ERROR {
+    } else if schema_ref == SCHEMA_ERROR || schema_ref == SCHEMA_WARNING {
         (
             validate_error_payload(before),
             validate_error_payload(after),

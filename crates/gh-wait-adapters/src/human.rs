@@ -25,13 +25,20 @@ pub const UTC_LABEL: &str = "UTC";
 /// Invalid timestamps are returned unchanged, matching `formatLocalEta` in
 /// `packages/gh-wait/src/eta.ts`.
 pub fn format_local_eta(iso: &str) -> String {
-    match time::UtcOffset::current_local_offset() {
-        Ok(offset) => {
+    let Some(epoch_ms) = parse_iso8601_utc_ms(iso) else {
+        return iso.to_owned();
+    };
+    let offset = i128::from(epoch_ms)
+        .checked_mul(1_000_000)
+        .and_then(|nanos| time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok())
+        .and_then(|instant| time::UtcOffset::local_offset_at(instant).ok());
+    match offset {
+        Some(offset) => {
             let secs = offset.whole_seconds();
             let label = format_utc_offset_label(secs);
             format_local_eta_with_offset(iso, secs, &label)
         }
-        Err(_) => format_local_eta_with_offset(iso, 0, UTC_LABEL),
+        None => format_local_eta_with_offset(iso, 0, UTC_LABEL),
     }
 }
 

@@ -32,8 +32,8 @@ use gh_wait_domain::clock::TimestampMs;
 use gh_wait_domain::listen::SleepPort;
 use gh_wait_domain::view::history as parse_view_history;
 use gh_wait_domain::{
-    ClockPort, NoopSignal, ParleySinkPort, PortError, SnapshotPayload, TagPort, TagSnapshot,
-    TagTarget, wait_tag,
+    ClockPort, NoopSignal, ParleyDiagnostic, ParleySinkPort, PortError, SnapshotPayload, TagPort,
+    TagSnapshot, TagTarget, wait_tag,
 };
 use gh_wait_schema::{GhWaitSnapshotOutcome, GhWaitSnapshotTrigger};
 use parley_support::{
@@ -1076,5 +1076,125 @@ fn retention_detects_completed_receipt_when_tail_window_splits_multibyte_utf8() 
     assert!(
         !utf8_path.exists(),
         "completed receipt whose 8192-byte tail splits a multi-byte UTF-8 char must be recognized as ended and pruned"
+    );
+}
+
+#[test]
+fn relative_working_directory_normalizes_to_schema_valid_absolute_receipt_path() {
+    let schemas = SchemaRegistry::load();
+    let temp = TempDir::new().unwrap();
+    let work = temp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+
+    // Build a relative path from the process cwd to `temp/work` without
+    // mutating process-global cwd or touching the repository directory.
+    let cur_dir = std::env::current_dir().unwrap();
+    let mut rel_work = PathBuf::new();
+    for _ in cur_dir.components().skip(1) {
+        rel_work.push("..");
+    }
+    for comp in work.components().skip(1) {
+        rel_work.push(comp.as_os_str());
+    }
+    assert!(
+        !rel_work.is_absolute(),
+        "test fixture must pass a relative working directory, got {}",
+        rel_work.display()
+    );
+
+    let mut cfg = base_config(temp.path(), None);
+    cfg.cwd = rel_work;
+
+    let mut writer = ParleyWriter::start(cfg, BufferSink::new(), BufferSink::new())
+        .expect("relative cwd should normalize and start cleanly");
+    let receipt_path = writer.receipt_path().to_path_buf();
+    assert!(
+        receipt_path.is_absolute(),
+        "receipt path must be absolute, got {}",
+        receipt_path.display()
+    );
+    assert_eq!(writer.end(0), 0);
+
+    let (stdout, stderr) = writer.into_sinks();
+    assert_eq!(stderr.as_str(), "");
+    let stdout_records = schemas.validate_ndjson("stdout", stdout.as_str());
+    assert_eq!(
+        stdout_records[0]["paths"]["receipt"],
+        receipt_path.display().to_string()
+    );
+    assert_eq!(
+        stdout_records.last().unwrap()["receipt"],
+        receipt_path.display().to_string()
+    );
+    let receipt_text = fs::read_to_string(&receipt_path).expect("receipt must exist");
+    let _ = schemas.validate_ndjson("receipt", &receipt_text);
+}
+
+#[test]
+fn warning_redaction_conflict_refuses_invalid_code_and_exits_4() {
+    let schemas = SchemaRegistry::load();
+    let temp = TempDir::new().unwrap();
+    let history_dir = temp.path().join("history");
+    fs::create_dir_all(temp.path().join("work")).unwrap();
+
+    let mut cfg = base_config(temp.path(), Some(&history_dir));
+    cfg.env.insert("GH_TOKEN".to_owned(), "github".to_owned());
+
+    let mut writer =
+        ParleyWriter::start(cfg, BufferSink::new(), BufferSink::new()).expect("start must succeed");
+    let receipt_path = writer.receipt_path().to_path_buf();
+    let history_path = writer
+        .history_path()
+        .expect("history must be active")
+        .to_path_buf();
+
+    writer.warning(&ParleyDiagnostic {
+        code: "github.notice".to_owned(),
+        problem: "rate limit advisory".to_owned(),
+        remedy: Some("wait briefly".to_owned()),
+        remedy_target: None,
+        retryable: None,
+    });
+    assert!(
+        writer.redaction_refused(),
+        "warning whose code breaks parley-vous-code after redaction must be refused"
+    );
+    assert_eq!(
+        writer.end(0),
+        4,
+        "refused warning must close the run with protocol failure status 4"
+    );
+
+    let (stdout, stderr) = writer.into_sinks();
+    let stdout_records = schemas.validate_ndjson("stdout", stdout.as_str());
+    assert_eq!(stdout_records.last().unwrap()["status"], 4);
+
+    let stderr_records = schemas.validate_ndjson("stderr", stderr.as_str());
+    assert!(
+        stderr_records
+            .iter()
+            .any(|r| r["event"] == "error" && r["code"] == "redaction.schema_conflict"),
+        "stderr must record redaction.schema_conflict, got {stderr_records:?}"
+    );
+    assert!(
+        !stderr_records.iter().any(|r| r["event"] == "warning"),
+        "schema-invalid warning must not be emitted to stderr"
+    );
+
+    let receipt_records = schemas.validate_ndjson(
+        "receipt",
+        &fs::read_to_string(&receipt_path).expect("receipt must exist"),
+    );
+    assert!(
+        !receipt_records.iter().any(|r| r["event"] == "warning"),
+        "schema-invalid warning must not be written to receipt"
+    );
+    let history_records = schemas.validate_ndjson(
+        "history",
+        &fs::read_to_string(&history_path).expect("history must exist"),
+    );
+    assert!(
+        !history_records.iter().any(|r| r["event"] == "warning"),
+        "schema-invalid warning must not be written to history"
     );
 }

@@ -8,9 +8,15 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+getrandom = { version = "0.4", default-features = false }
 gh-wait-domain = { path = "../gh-wait-domain" }
+gh-wait-schema = { path = "../gh-wait-schema" }
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+time = { version = "0.3", default-features = false, features = ["std", "local-offset"] }
 
 [dev-dependencies]
+jsonschema = { version = "0.68", default-features = false }
 tempfile = "3"
 
 [lints]

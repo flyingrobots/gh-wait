@@ -21,8 +21,11 @@ export type {
   CliArgs,
   CliDiagnostic,
   CliError,
+  CommitArgs,
   ParseResult,
   ReviewArgs,
+  RunArgs,
+  TagArgs,
   ViewArgs,
 } from "./generated/cli/cli.types.ts";
 

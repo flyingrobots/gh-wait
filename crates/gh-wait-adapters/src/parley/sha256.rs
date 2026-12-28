@@ -236,7 +236,7 @@ fn write_canonical(value: &Value, out: &mut String) {
         Value::Object(map) => {
             out.push('{');
             let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
-            keys.sort_unstable();
+            keys.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
             for (idx, key) in keys.into_iter().enumerate() {
                 if idx > 0 {
                     out.push(',');
@@ -268,7 +268,16 @@ pub(crate) fn compute_inv(tool: &str, version: &str, command: &str, resolved: &V
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn canonical_json_sorts_object_keys_by_utf16_code_units() {
+        // In UTF-16, U+1F600 ("😀" -> [0xD83D, 0xDE00]) sorts before U+FFFD ([0xFFFD]).
+        let val = json!({ "\u{FFFD}": 2, "😀": 1 });
+        assert_eq!(canonical_json(&val), "{\"😀\":1,\"\u{FFFD}\":2}");
+    }
 
     #[test]
     fn sha256_matches_nist_empty_and_abc_vectors() {

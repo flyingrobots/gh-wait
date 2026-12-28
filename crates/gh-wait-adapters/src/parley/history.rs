@@ -14,7 +14,7 @@ use gh_wait_domain::ParleyDiagnostic;
 use gh_wait_domain::eta::format_iso8601_utc_ms;
 
 use super::location::{BookkeepingEntry, state_base};
-use super::redact::SecretSet;
+use super::redact::{SecretSet, redact_secret_shapes};
 
 /// Environment variable configuring the daily shared history directory (or off switch).
 pub const HISTORY_ENV: &str = "PARLEY_VOUS_HISTORY";
@@ -83,6 +83,11 @@ impl FileHistorySink {
     pub(crate) fn close(&mut self) {
         self.file = None;
     }
+
+    #[cfg(test)]
+    pub(crate) fn replace_file_for_test(&mut self, file: File) {
+        self.file = Some(file);
+    }
 }
 
 /// Computes the UTC daily segment filename (`YYYY-MM-DD.jsonl`) for `now_ms`.
@@ -98,10 +103,19 @@ pub(crate) fn history_days(env: &BTreeMap<String, String>) -> u32 {
     let Some(raw) = env.get(HISTORY_DAYS_ENV) else {
         return HISTORY_DEFAULT_DAYS;
     };
-    match raw.trim().parse::<u32>() {
-        Ok(days) if (1..=HISTORY_MAX_DAYS).contains(&days) => days,
-        _ => HISTORY_DEFAULT_DAYS,
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return HISTORY_DEFAULT_DAYS;
     }
+    if let Ok(parsed) = trimmed.parse::<f64>()
+        && parsed.is_finite()
+        && parsed.fract() == 0.0
+        && (1.0..=f64::from(HISTORY_MAX_DAYS)).contains(&parsed)
+        && let Ok(days) = format!("{parsed:.0}").parse::<u32>()
+    {
+        return days;
+    }
+    HISTORY_DEFAULT_DAYS
 }
 
 /// Resolves the daily history plan, returning `None` when disabled or when the
@@ -147,7 +161,10 @@ pub(crate) fn open_history(
     plan: &HistoryPlan,
     secrets: &SecretSet,
 ) -> Result<FileHistorySink, ParleyDiagnostic> {
-    if secrets.carries_declared(&plan.path.to_string_lossy()) || secrets.carries_declared("history")
+    let path_str = plan.path.to_string_lossy();
+    if secrets.carries_declared(&path_str)
+        || redact_secret_shapes(&path_str).is_some()
+        || secrets.carries_declared("history")
     {
         return Err(ParleyDiagnostic {
             code: "history.unavailable".to_owned(),

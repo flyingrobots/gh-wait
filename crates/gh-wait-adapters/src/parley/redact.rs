@@ -300,12 +300,21 @@ fn scrub_inner(
         }
         Value::Object(map) => {
             let mut out = Map::with_capacity(map.len());
+            let unmodified_keys: BTreeSet<&str> = map
+                .keys()
+                .filter(|key| {
+                    (is_root && opts.verbatim_top_keys.contains(&key.as_str()))
+                        || !opts.scrub_keys
+                        || secrets.replace_all(key).is_none()
+                })
+                .map(String::as_str)
+                .collect();
             for (key, child) in map {
                 if is_root && opts.verbatim_top_keys.contains(&key.as_str()) {
                     out.insert(key.clone(), child.clone());
                     continue;
                 }
-                let (renamed, key_changed) = if opts.scrub_keys {
+                let (mut renamed, key_changed) = if opts.scrub_keys {
                     match secrets.replace_all(key) {
                         Some(replaced) => (replaced, true),
                         None => (key.clone(), false),
@@ -313,6 +322,9 @@ fn scrub_inner(
                 } else {
                     (key.clone(), false)
                 };
+                if key_changed {
+                    renamed = disambiguate_redacted_key(renamed, &unmodified_keys, &out);
+                }
                 let child_ptr = format!("{pointer}/{}", escape_json_pointer(&renamed));
                 let scrubbed_child = if opts.skip_keys.contains(&key.as_str()) && child.is_string()
                 {
@@ -327,6 +339,24 @@ fn scrub_inner(
             }
             Value::Object(out)
         }
+    }
+}
+
+fn disambiguate_redacted_key(
+    renamed: String,
+    unmodified_keys: &BTreeSet<&str>,
+    out: &Map<String, Value>,
+) -> String {
+    if !unmodified_keys.contains(renamed.as_str()) && !out.contains_key(&renamed) {
+        return renamed;
+    }
+    let mut suffix = 2_usize;
+    loop {
+        let candidate = format!("{renamed}#{suffix}");
+        if !unmodified_keys.contains(candidate.as_str()) && !out.contains_key(&candidate) {
+            return candidate;
+        }
+        suffix = suffix.saturating_add(1);
     }
 }
 

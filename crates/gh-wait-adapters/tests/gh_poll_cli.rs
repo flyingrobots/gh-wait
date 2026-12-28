@@ -30,12 +30,27 @@ const SAMPLE_RUN_URL: &str = "https://github.com/flyingrobots/wesley/actions/run
 
 #[cfg(unix)]
 fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
     let path = dir.join(name);
-    fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).expect("write fake gh script");
-    let mut perms = fs::metadata(&path).expect("stat script").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod script");
+    let script = format!("#!/bin/sh\nset -eu\n{body}\n");
+    // Materialize the executable in a short-lived child process so sibling test
+    // threads calling fork() never inherit a writable FD (preventing Linux ETXTBSY).
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 0755 \"$1\"", "sh"])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn helper to materialize fake gh script");
+    child
+        .stdin
+        .take()
+        .expect("helper stdin piped")
+        .write_all(script.as_bytes())
+        .expect("write fake gh script bytes");
+    let status = child.wait().expect("wait for script writer helper");
+    assert!(status.success(), "script writer helper failed: {status}");
     path
 }
 

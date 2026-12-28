@@ -98,6 +98,31 @@ pub(crate) fn validate_error_payload(payload: &Value) -> Vec<String> {
     pointers
 }
 
+/// Validates a scrubbed `parley-vous.receipt.step@1.0.0` payload (without
+/// envelope) and returns RFC 6901 JSON Pointers for every schema violation.
+pub(crate) fn validate_step_payload(payload: &Value) -> Vec<String> {
+    let mut pointers = Vec::new();
+    let Some(obj) = payload.as_object() else {
+        pointers.push("/".to_owned());
+        return pointers;
+    };
+
+    match obj.get("decision").and_then(Value::as_str) {
+        Some(decision) if !decision.is_empty() => {}
+        _ => pointers.push("/decision".to_owned()),
+    }
+    match obj.get("because").and_then(Value::as_str) {
+        Some(because) if !because.is_empty() => {}
+        _ => pointers.push("/because".to_owned()),
+    }
+    if let Some(detail) = obj.get("detail")
+        && !detail.is_object()
+    {
+        pointers.push("/detail".to_owned());
+    }
+    pointers
+}
+
 fn validate_waiting_for(value: &Value, pointers: &mut Vec<String>) {
     let Some(items) = value.as_array() else {
         pointers.push("/waiting_for".to_owned());

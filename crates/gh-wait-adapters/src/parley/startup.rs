@@ -163,6 +163,30 @@ pub(super) fn prepare_run_context<Err: LineSink>(
     let identity = validate_identity(config, stderr)?;
     let now = read_valid_clock((config.clock)());
 
+    if !config.cwd.is_absolute() {
+        let resolved = fs::canonicalize(&config.cwd).or_else(|_| std::path::absolute(&config.cwd));
+        match resolved {
+            Ok(abs) => config.cwd = abs,
+            Err(err) => {
+                return Err(write_startup_failed_record(
+                    &config.tool.name,
+                    &config.tool.version,
+                    &identity.run_id,
+                    now,
+                    "startup.receipt_unavailable",
+                    &format!(
+                        "could not resolve relative working directory {} to an absolute path: {err}",
+                        config.cwd.display()
+                    ),
+                    "pass an absolute working directory or run from an accessible current directory",
+                    config.output_mode,
+                    &identity.secrets,
+                    stderr,
+                ));
+            }
+        }
+    }
+
     let location = match choose_location(
         &config.cwd,
         &identity.run_id,

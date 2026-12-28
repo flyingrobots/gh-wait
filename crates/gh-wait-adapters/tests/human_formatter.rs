@@ -209,3 +209,59 @@ fn format_local_eta_respects_offsets_and_returns_invalid_iso_unchanged() {
         "expected two-digit HH:MM:SS fields in {live:?}"
     );
 }
+
+#[test]
+#[ignore = "invoked in a single-threaded subprocess with TZ=America/New_York"]
+fn format_local_eta_uses_arrival_instant_offset_across_dst_subprocess() {
+    assert_eq!(
+        format_local_eta("2026-03-08T06:55:00.000Z"),
+        "01:55:00 UTC-05:00"
+    );
+    assert_eq!(
+        format_local_eta("2026-03-08T07:05:00.000Z"),
+        "03:05:00 UTC-04:00"
+    );
+}
+
+#[test]
+fn format_local_eta_uses_offset_at_arrival_instant_across_dst_transition() {
+    let exe = std::env::current_exe().expect("current test binary path");
+    let output = std::process::Command::new(exe)
+        .args([
+            "--exact",
+            "format_local_eta_uses_arrival_instant_offset_across_dst_subprocess",
+            "--ignored",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env("TZ", "America/New_York")
+        .output()
+        .expect("spawn single-threaded DST test subprocess");
+    assert!(
+        output.status.success(),
+        "DST subprocess failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn human_diagnostic_normalizes_multiline_problem_and_remedy_to_single_line() {
+    let err_rec = json!({
+        "event": "error",
+        "code": "github.unavailable",
+        "problem": "request failed\nsecond line\r\nthird line",
+        "remedy": "check auth\nthen retry"
+    });
+    let rendered = format_record_human(&err_rec, "{}", &format_local_eta);
+    assert_eq!(
+        rendered,
+        "error github.unavailable: request failed second line third line (check auth then retry)\n"
+    );
+    assert_eq!(
+        rendered.matches('\n').count(),
+        1,
+        "human diagnostic prose must be strictly single-line: {rendered:?}"
+    );
+    assert!(!rendered.contains('\r'));
+}

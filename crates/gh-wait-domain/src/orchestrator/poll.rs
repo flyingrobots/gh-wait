@@ -8,7 +8,9 @@ use core::pin::pin;
 use gh_wait_schema::{GhWaitSnapshotOutcome, GhWaitSnapshotTrigger, PendingItem};
 
 use crate::commit_wait::{CommitSnapshot, CommitTarget, decide_commit};
-use crate::orchestrator::race::{DeadlineRace, race_deadline_interrupt, terminal_outcome};
+use crate::orchestrator::race::{
+    DeadlineRace, race_deadline_interrupt, race_read_deadline_interrupt, terminal_outcome,
+};
 use crate::orchestrator::{COMMIT_RECONCILE_TIMEOUT, WaitReport};
 use crate::ports::{
     ClockPort, CommitPort, ParleyDiagnostic, ParleySinkPort, RunPort, SignalPort, SnapshotPayload,
@@ -38,7 +40,7 @@ where
     let mut first = true;
 
     let result = loop {
-        match race_deadline_interrupt(port.read(target), deadline.as_mut(), signals).await {
+        match race_read_deadline_interrupt(port.read(target), deadline.as_mut(), signals).await {
             DeadlineRace::Interrupted => break Outcome::Interrupted,
             DeadlineRace::Timeout => break Outcome::Timeout,
             DeadlineRace::Completed(Err(_)) => break Outcome::Unavailable,
@@ -120,7 +122,7 @@ where
     let mut first = true;
 
     let result = loop {
-        match race_deadline_interrupt(port.read(target), deadline.as_mut(), signals).await {
+        match race_read_deadline_interrupt(port.read(target), deadline.as_mut(), signals).await {
             DeadlineRace::Interrupted => break Outcome::Interrupted,
             DeadlineRace::Timeout => {
                 break reconcile_commit_timeout(target, port, clock, signals, &mut last).await;
@@ -207,7 +209,7 @@ where
     let mut first = true;
 
     let result = loop {
-        match race_deadline_interrupt(port.read(target), deadline.as_mut(), signals).await {
+        match race_read_deadline_interrupt(port.read(target), deadline.as_mut(), signals).await {
             DeadlineRace::Interrupted => break Outcome::Interrupted,
             DeadlineRace::Timeout => break Outcome::Timeout,
             DeadlineRace::Completed(Err(_)) => break Outcome::Unavailable,
@@ -282,7 +284,7 @@ where
     Sig: SignalPort,
 {
     let mut final_timer = pin!(clock.sleep(COMMIT_RECONCILE_TIMEOUT));
-    match race_deadline_interrupt(port.read(target), final_timer.as_mut(), signals).await {
+    match race_read_deadline_interrupt(port.read(target), final_timer.as_mut(), signals).await {
         DeadlineRace::Interrupted => Outcome::Interrupted,
         DeadlineRace::Timeout | DeadlineRace::Completed(Err(_)) => {
             if signals.is_interrupted() {

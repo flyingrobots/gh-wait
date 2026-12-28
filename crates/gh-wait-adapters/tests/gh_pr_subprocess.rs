@@ -83,15 +83,28 @@ fn status_page(total_count: usize, state: &str) -> Value {
 }
 
 fn write_fake_gh(dir: &Path, body: &str) -> PathBuf {
+    use std::io::Write;
+    use std::process::Stdio;
+
     let script_path = dir.join("fake-gh");
     let script = format!("#!/bin/sh\nset -eu\n{body}\n");
-    fs::write(&script_path, script).expect("write fake gh script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755))
-            .expect("chmod fake gh script");
-    }
+    // Write and chmod the executable inside a short-lived child process so the
+    // multithreaded test runner never holds a writable FD to an executable inode
+    // across a sibling thread's fork() (which causes Linux ETXTBSY / os error 26).
+    let mut child = StdCommand::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 0755 \"$1\"", "sh"])
+        .arg(&script_path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn helper to materialize fake gh script");
+    child
+        .stdin
+        .take()
+        .expect("helper stdin piped")
+        .write_all(script.as_bytes())
+        .expect("write fake gh script bytes");
+    let status = child.wait().expect("wait for script writer helper");
+    assert!(status.success(), "script writer helper failed: {status}");
     script_path
 }
 
@@ -597,4 +610,248 @@ exec sleep 60
     let listen_args = fs::read_to_string(dir.path().join("listen_args.txt")).expect("listen args");
     assert!(listen_args.contains("com.github.pull_request.review.submitted.v1"));
     assert!(!listen_args.contains("check_suite.status.changed.v1"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn replacement_event_stream_waits_for_prior_cleanup_before_subscribing() {
+    let dir = TempDir::new().expect("temp dir");
+    let fake = write_fake_gh(
+        dir.path(),
+        &format!(
+            r#"
+if [ "$1" = "api" ]; then
+  case "$*" in
+    *"-X DELETE"*)
+      printf '%s\n' "$6" >> deleted.log
+      exit 0
+      ;;
+    *"/event-subscriptions"*)
+      if [ -f stream2_started ]; then
+        printf '%s\n' '{{"subscriptions":[{{"id":"sub_stream2","resource_url":"{PR_URL}"}}]}}'
+      else
+        if [ -f stream1_started ]; then
+          sleep 0.15
+        fi
+        printf '%s\n' '{{"subscriptions":[]}}'
+      fi
+      exit 0
+      ;;
+  esac
+  exit 1
+fi
+if [ ! -f stream1_started ]; then
+  : > stream1_started
+  # Stream 1 hangs before printing "Listening for events." so it is dropped
+  # before capturing created IDs and falls back to teardown listing.
+  exec sleep 60
+fi
+: > stream2_started
+printf 'Listening for events.\n' >&2
+exec sleep 60
+"#
+        ),
+    );
+
+    let adapter = GhPullRequestAdapter::with_executable(&fake).with_working_dir(dir.path());
+    let stream1 = adapter
+        .events(&checks_target())
+        .await
+        .expect("stream1 spawns");
+    // Wait until stream1's child has started (so it enters its pre-attach hang)
+    // before dropping it and opening stream2.
+    let marker = dir.path().join("stream1_started");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while !marker.exists() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(marker.exists(), "stream1 child must have started");
+    drop(stream1);
+
+    let stream2 = adapter
+        .events(&checks_target())
+        .await
+        .expect("stream2 spawns");
+    {
+        let mut pinned = pin!(stream2);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), next_event(&mut pinned))
+                .await
+                .expect("stream2 attach arrives"),
+            Some(Ok(Trigger::Attach))
+        );
+    }
+    // While stream2 was still active (before its own drop), stream1's teardown
+    // must NOT have deleted sub_stream2.
+    let deleted_during_stream2 =
+        fs::read_to_string(dir.path().join("deleted.log")).unwrap_or_default();
+    assert!(
+        !deleted_during_stream2.contains("sub_stream2"),
+        "stream1 teardown must not delete replacement stream2's subscription while stream2 is active: {deleted_during_stream2:?}"
+    );
+    adapter.flush_cleanups().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn events_skips_deletion_when_multiple_subscriptions_appear_concurrently() {
+    let dir = TempDir::new().expect("temp dir");
+    let fake = write_fake_gh(
+        dir.path(),
+        &format!(
+            r#"
+if [ "$1" = "api" ]; then
+  case "$*" in
+    *"-X DELETE"*)
+      printf '%s\n' "$6" >> deleted.log
+      exit 0
+      ;;
+    *"/event-subscriptions"*)
+      if [ -f listed_once ]; then
+        printf '%s\n' '{{"subscriptions":[{{"id":"sub_existing","resource_url":"{PR_URL}"}},{{"id":"sub_ours","resource_url":"{PR_URL}"}},{{"id":"sub_foreign","resource_url":"{PR_URL}"}}]}}'
+      else
+        : > listed_once
+        printf '%s\n' '{{"subscriptions":[{{"id":"sub_existing","resource_url":"{PR_URL}"}}]}}'
+      fi
+      exit 0
+      ;;
+  esac
+  exit 1
+fi
+printf 'Listening for events.\n' >&2
+exec sleep 60
+"#
+        ),
+    );
+
+    let adapter = GhPullRequestAdapter::with_executable(&fake).with_working_dir(dir.path());
+    let stream = adapter
+        .events(&checks_target())
+        .await
+        .expect("stream spawns");
+    {
+        let mut pinned = pin!(stream);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), next_event(&mut pinned))
+                .await
+                .expect("attach arrives"),
+            Some(Ok(Trigger::Attach))
+        );
+    }
+    adapter.flush_cleanups().await;
+    assert!(
+        !dir.path().join("deleted.log").exists(),
+        "ambiguous multi-ID subscription delta must not delete foreign subscriptions"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn events_explicit_close_awaits_subscription_deletion_before_returning() {
+    let dir = TempDir::new().expect("temp dir");
+    let fake = write_fake_gh(
+        dir.path(),
+        &format!(
+            r#"
+if [ "$1" = "api" ]; then
+  case "$*" in
+    *"-X DELETE"*)
+      sleep 0.05
+      printf '%s\n' "$6" >> deleted.log
+      exit 0
+      ;;
+    *"/event-subscriptions"*)
+      if [ -f listen_started ]; then
+        printf '%s\n' '{{"subscriptions":[{{"id":"sub_explicit_close","resource_url":"{PR_URL}"}}]}}'
+      else
+        printf '%s\n' '{{"subscriptions":[]}}'
+      fi
+      exit 0
+      ;;
+  esac
+  exit 1
+fi
+: > listen_started
+printf 'Listening for events.\n' >&2
+exec sleep 60
+"#
+        ),
+    );
+
+    let adapter = GhPullRequestAdapter::with_executable(&fake).with_working_dir(dir.path());
+    let mut stream = adapter
+        .events(&checks_target())
+        .await
+        .expect("stream spawns");
+    {
+        let mut pinned = core::pin::Pin::new(&mut stream);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), next_event(&mut pinned))
+                .await
+                .expect("attach arrives"),
+            Some(Ok(Trigger::Attach))
+        );
+    }
+    // Explicit async shutdown must complete subscription deletion before returning,
+    // without requiring a separate `adapter.flush_cleanups().await` call.
+    stream.close().await;
+
+    let deleted = fs::read_to_string(dir.path().join("deleted.log"))
+        .expect("deleted.log must already exist right after stream.close().await");
+    assert_eq!(deleted.trim(), "/event-subscriptions/sub_explicit_close");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn concurrent_event_streams_on_cloned_adapter_do_not_block_each_other() {
+    let dir = TempDir::new().expect("temp dir");
+    let fake = write_fake_gh(
+        dir.path(),
+        r#"
+if [ "$1" = "api" ]; then
+  exit 1
+fi
+printf 'Listening for events.\n' >&2
+exec sleep 60
+"#,
+    );
+
+    let adapter1 = GhPullRequestAdapter::with_executable(&fake).with_working_dir(dir.path());
+    let adapter2 = adapter1.clone();
+
+    let mut stream1 = adapter1
+        .events(&checks_target())
+        .await
+        .expect("stream1 spawns");
+    {
+        let mut pinned = core::pin::Pin::new(&mut stream1);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), next_event(&mut pinned))
+                .await
+                .expect("stream1 attach arrives"),
+            Some(Ok(Trigger::Attach))
+        );
+    }
+
+    // While stream1 is still active, opening a second stream on the cloned
+    // adapter must NOT block waiting for stream1 to terminate.
+    let target2 = PrTarget::from_checks_args(&gh_wait_schema::ChecksArgs {
+        url: "https://github.com/flyingrobots/gh-wait/pull/99".to_owned(),
+        head: HEAD_SHA.to_owned(),
+        expect: None,
+        timeout: 60,
+    })
+    .expect("target2");
+    let mut stream2 = tokio::time::timeout(Duration::from_secs(2), adapter2.events(&target2))
+        .await
+        .expect("second stream on cloned adapter must not deadlock on active stream1")
+        .expect("stream2 spawns");
+    {
+        let mut pinned = core::pin::Pin::new(&mut stream2);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), next_event(&mut pinned))
+                .await
+                .expect("stream2 attach arrives"),
+            Some(Ok(Trigger::Attach))
+        );
+    }
+
+    stream1.close().await;
+    stream2.close().await;
 }

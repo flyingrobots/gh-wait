@@ -2,13 +2,14 @@
 title: "ADR 0002: Wesley Rust codegen target strategy"
 summary: Generate Rust message types and the standalone Rust CLI parser inside the hermetic Wesley Docker pipeline, commit them under crates/gh-wait-schema/src/generated/, and verify SHA-256 digests in manifest.json.
 type: explanation
+status: proposed
 created: 2026-12-28T07:35:00Z
 visibility: public
 ---
 
 # ADR 0002: Wesley Rust codegen target strategy
 
-- **Status**: Accepted (pending human review and merge)
+- **Status**: Proposed (pending human review and merge)
 - **Date**: 2026-12-28
 - **Decision owner**: Repository maintainer
 - **Issue**: `flyingrobots/gh-wait#36` (T02)
@@ -109,7 +110,7 @@ Every artifact emitted by `out` maps 1-to-1 to a committed repository path and a
 
 Verification rules in [scripts/generate.ts](../../scripts/generate.ts):
 
-- `checkFresh` verifies that `crates/gh-wait-schema/src/generated/` and its files are not symlinks (`rust.symlink`), every recorded file exists (`rust.missing`), its SHA-256 matches the manifest (`rust.stale`), and no extra unrecorded files exist anywhere under `crates/gh-wait-schema/src/generated/` (`rust.unrecorded`).
+- `checkFresh` verifies that `crates/gh-wait-schema/src/generated/` and all subdirectories/files beneath it are not symlinks (`rust.symlink`), every recorded file exists (`rust.missing`), its SHA-256 matches the manifest (`rust.stale`), and no extra unrecorded files exist anywhere under `crates/gh-wait-schema/src/generated/` (`rust.unrecorded`). Note that existing `filesIn`/`checkDirectoryFiles` in `scripts/generate.ts` are single-level helpers, so `T05` must walk `crates/gh-wait-schema/src/generated/` recursively and reject symlinks at intermediate subdirectories (such as `cli/`) as well.
 - `compareGenerated` compares committed Rust files byte-for-byte against fresh Docker `out/rust/` outputs (`rust.diff` and `rust.extra`).
 - `writeGenerated` removes stale files under `crates/gh-wait-schema/src/generated/` that are no longer emitted before writing fresh bytes and updating `manifest.json`.
 - Placing `wesley-cli` outputs in `crates/gh-wait-schema/src/generated/cli/` keeps `wesley-cli`'s atomic `--out-dir` directory isolated from `messages.rs` and mirrors `packages/gh-wait-schema/src/generated/`.
@@ -126,9 +127,10 @@ Inspected directly in `wesley-parley-vous@v0.1.0-alpha.3` and `wesley-cli@d64d69
    - Begins with inner doc comments (`//! ...`), so it must be loaded as a module file rather than spliced after items via `include!`.
 2. **`cli/cli.rs` (`wesley-cli generate --target rust`)**:
    - Emits `std`-only command tables (`TOOL`, `VERSION`, `FINGERPRINT`, `COMMANDS`, `lookup`), argument structs (`ChecksArgs`, `ReviewArgs`, `ViewArgs`, plus `RunArgs`, `CommitArgs`, `TagArgs` after `T04`), `CliArgs`, `CliAction`, `CliDiagnostic`, `CliError`, `ParseResult`, Draft 2020-12 JSON Schema constants (`INVOCATION_SCHEMA_JSON`, `COMMAND_ARG_SCHEMAS`, `RESULT_SCHEMAS`), and `parse` / `parse_cli` / `render_usage`.
+   - **Important (`T06` public schema & re-export warning):** Do **not** re-export `cli::RESULT_SCHEMAS` verbatim as the public wire-envelope result schema registry (and avoid colliding `cli::GhWaitSnapshot` with `messages::GhWaitSnapshot`). `cli::RESULT_SCHEMAS` holds the non-envelope GraphQL payload schema (uppercase enums, required `actual`, `additionalProperties: false`, no Parley-vous envelope). Mirror [packages/gh-wait-schema/src/index.ts](../../packages/gh-wait-schema/src/index.ts) by exposing the embedded `gh-wait.snapshot.schema.json` (`SNAPSHOT_SCHEMA_JSON` / `SNAPSHOT_SCHEMA_REF`) as the authoritative wire result schema and re-exporting `messages::GhWaitSnapshot` as the snapshot struct.
    - Begins with the inner attribute `#![allow(dead_code, non_camel_case_types)]`, so it must be loaded as a module file rather than spliced mid-file via `include!`.
 3. **Keeping `src/generated/` strictly generator-owned**:
-   - Do not place hand-edited `mod.rs` files inside `crates/gh-wait-schema/src/generated/`. Instead, `crates/gh-wait-schema/src/lib.rs` (hand-maintained in `T06`) declares both modules with `#[path = "..."]`, `#[rustfmt::skip]`, and targeted `#[allow(...)]` lints (such as `clippy::struct_excessive_bools` and `clippy::doc_markdown`, matching `wesley-parley-vous`'s own `lint-check` crate).
+   - Do not place hand-edited `mod.rs` files inside `crates/gh-wait-schema/src/generated/`. Instead, `crates/gh-wait-schema/src/lib.rs` (hand-maintained in `T06`) declares both modules with `#[path = "..."]`, `#[rustfmt::skip]`, and targeted single-lint `#[allow(..., reason = "...")]` attributes on the outer `mod` declarations — specifically including `clippy::allow_attributes_without_reason` and `missing_docs` (because workspace `Cargo.toml` denies `allow_attributes_without_reason` and `cli.rs` begins with `#![allow(dead_code, non_camel_case_types)]` without a reason), alongside `clippy::struct_excessive_bools` and `clippy::doc_markdown` if needed.
    - `#[rustfmt::skip]` ensures `cargo fmt --all -- --check` never conflicts with `prettyplease` or `wesley-cli-rust` formatting, preserving exact SHA-256 digests against `manifest.json`.
 
 ## Options considered

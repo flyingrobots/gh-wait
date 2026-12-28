@@ -11,7 +11,7 @@ visibility: public
 
 **Decision:** Implement **Option B** — a minimal, schema-validated Parley-vous writer adapter in `crates/gh-wait-adapters` (`crates/gh-wait-adapters/src/parley.rs`) behind the `ParleySinkPort` trait in `crates/gh-wait-domain` (`crates/gh-wait-domain/src/ports.rs`). Validate every emitted record in tests using `jsonschema` (Draft 2020-12) against the Wesley-generated `gh-wait.snapshot@1.1.0` schema and pinned Parley-vous `1.0.0` envelope schemas, plus cross-runtime replay in [replay.ts](../../experiments/replay.ts). Revisit and migrate to **Option A** (an upstream `parley-vous` crate) once a `crates.io`-published release provides the required writer surface.
 
-- **Status:** Accepted (pending human editorial and maintainer review)
+- **Status:** Proposed (pending human editorial and maintainer review)
 - **Issue:** `flyingrobots/gh-wait#35` (T01)
 - **Unblocks:** `#45` (T11 — hexagonal port traits and pure wait orchestrators), `#46` (T12 — Parley-vous writer, receipt retention, and `--human` formatter adapter), `#55` (T21 — pure `crates.io` publication)
 
@@ -86,11 +86,29 @@ pub struct ParleyDiagnostic {
     pub retryable: Option<bool>,
 }
 
+/// Envelope-less domain payload emitted by pure wait orchestrators (`wait_pr`,
+/// `wait_run`, `wait_commit`, `wait_tag`). The adapter stamps `event`, `t`,
+/// `seq`, `run`, and `_schema` when assembling `gh_wait_schema::GhWaitSnapshot`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotPayload {
+    pub pr: String,
+    pub head: String,
+    pub actual: Option<String>,
+    pub outcome: gh_wait_schema::GhWaitSnapshotOutcome,
+    pub trigger: gh_wait_schema::GhWaitSnapshotTrigger,
+    pub count: i64,
+    pub pending: i64,
+    pub waiting_for: Option<Vec<gh_wait_schema::PendingItem>>,
+    pub eta: Option<gh_wait_schema::EtaEstimate>,
+}
+
 /// Narrow sink port consumed by pure wait orchestrators (`wait_pr`, `wait_run`,
 /// `wait_commit`, `wait_tag`). Zero IO or JSON framing enters `gh-wait-domain`.
 pub trait ParleySinkPort {
     /// Emit one `gh-wait.snapshot@1.1.0` result record (`event: "result"`).
-    fn result(&mut self, snapshot: &GhWaitSnapshot);
+    /// The adapter stamps envelope fields (`event`, `t`, `seq`, `run`, `_schema`)
+    /// onto a `gh_wait_schema::GhWaitSnapshot` before serializing.
+    fn result(&mut self, payload: &SnapshotPayload);
 
     /// Emit one `parley-vous.error@1.0.0` diagnostic record (`event: "error"`).
     fn error(&mut self, diagnostic: &ParleyDiagnostic);
@@ -108,8 +126,8 @@ pub trait ParleySinkPort {
 
 1. **Writer flags and discovery:** Recognize `--human`, `--humanize`, `--dry-run`, `--schema`, `--help`, and `-h` before the first `--` separator. Emit `parley-vous.command@1.0.0` and `parley-vous.schema@1.0.0` for `--schema` / `--help`.
 2. **Run ID and envelope:** Generate a 26-character uppercase Crockford Base32 ULID (`[0-9A-HJKMNP-TV-Z]{26}`, compatible with `gh-wait-view`'s `/^[A-Z0-9]{26}$/` validation). Assign monotonic `seq` starting at `0`, POSIX millisecond `t` in `[0, 2^48 - 1]`, `run`, and `_schema: { id, version }` to every record.
-3. **Bootstrap and head:** Emit `run` (`seq: 0`, stdout only, with `paths.receipt` and optional `paths.history`) followed by `receipt.head` (`seq: 1`, receipt and mirrored history, carrying `tool: "gh-wait"`, `v`, redacted `argv`, `resolved`, `inputs: []`, `effects`, and optional `redacted`).
-4. **Startup failure:** Emit a single `startup.failed` line (`seq: 0`) to stderr and exit with status `3` when arguments fail validation, no writable receipt location exists (`startup.receipt_unwritable`), or a chosen receipt path/run ID carries a declared secret (`startup.secret_in_path`, falling back to placeholder run ID `00000000000000000000000000`).
+3. **Bootstrap and head:** Emit `run` (`seq: 0`, stdout only, with `inv`, optional `session` from `PARLEY_VOUS_SESSION`, `paths.receipt`, and optional `paths.history`) followed by `receipt.head` (`seq: 1`, receipt and mirrored history, carrying `tool: "gh-wait"`, `v`, `inv`, `dry_run`, optional `session`, redacted `argv`, `resolved`, `inputs: []`, `effects` including `bookkeeping`, and optional `redacted` including `redacted.env`).
+4. **Startup failure:** Emit a single `startup.failed` line (`seq: 0`) to stderr and exit with status `3` when arguments fail validation, no writable receipt location exists (`startup.receipt_unwritable`), `PARLEY_VOUS_SESSION` or another identity value carries a declared secret (`startup.secret_in_identity`), or a chosen receipt path/run ID carries a declared secret (`startup.secret_in_path`). Fall back to placeholder run ID `00000000000000000000000000` only when 17 consecutive ULID generation attempts fail the secret-free (`unfree`) check (not for path-only collisions).
 5. **Sink failure latching:** Mirror `Run` in `parley-vous/write`: a failed stdout, stderr, or receipt write latches `sink_failed` and forces `end.status = 4` (never `3`, which is reserved for `startup.failed`).
 6. **`--human` / `--humanize` rendering:** Suppress `run` and `status == 0` `end` lines, format `result` lines identically to [main.ts](../../packages/gh-wait/src/main.ts) (including local ETA formatting), and format `error`/`warning` diagnostics as single-line prose while keeping receipt and history files in full JSONL.
 
@@ -126,8 +144,8 @@ The Rust adapter MUST match the storage and retention rules of `location.ts`, `h
 ### 100-run receipt retention
 
 - Scope retention strictly to `.jsonl` files in the active receipt directory whose `receipt.head` records `tool == "gh-wait"` (never count or delete other tools' receipts).
-- Count all matching `gh-wait` receipt bundles toward the 100-run retention window: retain the 100 most recently modified eligible bundles, delete older eligible bundles (each `<run>.jsonl` and any matching `<run>/` sidecar directory), and record a `receipt.step` listing deleted files.
-- Protect young in-flight receipts (incomplete receipts lacking an `end` record that were modified within the 24-hour grace period); once an incomplete receipt has gone unmodified for more than 24 hours, treat it as stale and eligible for retention cleanup so repeated interrupted runs cannot accumulate unboundedly.
+- Count all matching `gh-wait` receipt bundles (both completed and in-flight) toward the 100-run retention window: compute `excess = files.length - 100` (matching `tool.ts`), and when `excess > 0` delete up to `excess` oldest eligible bundles (each `<run>.jsonl` and any matching `<run>/` sidecar directory) and record a `receipt.step` listing deleted files.
+- Protect young in-flight receipts (incomplete receipts lacking an `end` record that were modified within the 24-hour grace period) by skipping them as non-eligible while still counting them in `files.length`; once an incomplete receipt has gone unmodified for more than 24 hours, treat it as stale and eligible for retention cleanup so repeated interrupted runs cannot accumulate unboundedly.
 - Under `--dry-run`, perform zero deletions and emit a `receipt.step` stating what would have been deleted.
 
 ### Daily history stream (`PARLEY_VOUS_HISTORY`)
@@ -137,7 +155,7 @@ The Rust adapter MUST match the storage and retention rules of `location.ts`, `h
   2. If `PARLEY_VOUS_HISTORY` is unset: use `$XDG_STATE_HOME/parley-vous/history` (default `$HOME/.local/state/parley-vous/history`) only if that directory already exists (opt-in; never auto-created).
 - **Daily segment format:** Append receipt bytes (`receipt.head` through `end`, excluding stdout-only `run`) to UTC-dated `YYYY-MM-DD.jsonl` (mode `0o600`, opened `O_APPEND`). Write each record as a single whole-line `write()` terminated by `\n` so concurrent writers do not interleave and `gh-wait-view` reads the tail record.
 - **History retention:** Honor `PARLEY_VOUS_HISTORY_DAYS` (default `14`, valid integer range `1..=36500`), deleting whole expired `YYYY-MM-DD.jsonl` segments older than the window (never deleting the currently open segment; skipped on `--dry-run`).
-- **Failure isolation:** Because the shared history stream is informative, a missing/non-absolute/unwritable/secret-bearing history path or append failure emits a single `warning` (`history.unavailable` or `history.write_failed`), disables further history writes for the run, and does **not** alter `end.status`.
+- **Failure isolation:** Because the shared history stream is informative, a non-absolute, unwritable, or secret-bearing `PARLEY_VOUS_HISTORY` path (checked via `carriesSecret("history", secrets)` including JSON-escaped forms) or a segment append failure emits a single `warning` (`history.unavailable` or `history.write_failed`), disables further history writes for the run, and does **not** alter `end.status`. When `PARLEY_VOUS_HISTORY` is unset and the default XDG history directory does not exist, history stays silently disabled with no warning.
 
 ## Secret-redaction strategy (`@flyingrobots/secret-shapes` equivalent)
 
@@ -148,36 +166,36 @@ The Rust adapter implements two-layer native redaction in `crates/gh-wait-adapte
 - Every `gh-wait` subcommand (`checks`, `review`, `run`, `commit`, `tag`) declares `secrets: ["GH_TOKEN", "GITHUB_TOKEN"]`, matching [main.ts](../../packages/gh-wait/src/main.ts).
 - At startup, collect non-empty values of `GH_TOKEN` and `GITHUB_TOKEN` from the process environment, along with their JSON-escaped spellings whenever a value contains characters JSON escapes (quotes, backslashes, or control characters).
 - Refuse to choose any run ID or receipt path containing a declared secret value (startup failure exit `3`); refuse any history path containing a declared secret value (`history.unavailable` warning).
-- Before any record is written to stdout, stderr, receipt, or history, replace every occurrence of a declared secret value (ordered longest-first) inside payload strings with the literal `[redacted]`.
+- Before any record is written to stdout, stderr, receipt, or history, scrub every occurrence of a declared secret value (ordered longest-first) inside payload strings, scalar values, and object keys of tool payloads (matching `redact.ts`), replacing matched spans with the literal `[redacted]`.
 - Never emit a record that declared-secret redaction has rendered schema-invalid (for example, if `GH_TOKEN=waiting` causes a snapshot's `outcome` enum field to become `[redacted]`): refuse the write with a protocol error (exit `4`) rather than emitting an invalid record or restoring the secret value.
 - Never scrub envelope keys (`event`, `t`, `seq`, `run`, `_schema`) or writer-owned `DIGEST_KEYS` (`sha256`, `inv`, `tool`, `v`, `name`, `id`, `version`, `code`, `op`, `error`) on writer-built records so redaction cannot corrupt digests or protocol metadata.
-- Record `argv` / `resolved` redactions in `receipt.head.redacted`, emit `parley-vous.redaction@1.0.0` (`in` seq, RFC 6901 `at` JSON Pointer) for subsequent payload redactions, and latch sticky `end.redacted = true`.
+- Record `argv`, `resolved`, and declared `env` variable names in `receipt.head.redacted` (`redacted.env` lists every declared secret variable present in the environment, matching `tool.ts`), emit `parley-vous.redaction@1.0.0` (`in` seq, RFC 6901 `at` JSON Pointer) for subsequent payload redactions, and latch sticky `end.redacted = true` whenever any declared secret variable is defined in the environment (even if absent from emitted payloads) or any redaction occurs.
 
 ### Layer 2: Credential-shape defense-in-depth (`@flyingrobots/secret-shapes@0.1.0` parity)
 
-Even when a credential originates from a `gh` subprocess error or stderr payload rather than `GH_TOKEN` / `GITHUB_TOKEN`, the Rust adapter scrubs strings matching the 10 conservative credential shapes pinned in `@flyingrobots/secret-shapes@0.1.0` (`shared/secret-shapes/src/patterns.json`):
+Even when a credential originates from a `gh` subprocess error or stderr payload rather than `GH_TOKEN` / `GITHUB_TOKEN`, the Rust adapter checks strings against the 10 conservative credential shapes pinned in `@flyingrobots/secret-shapes@0.1.0` (`shared/secret-shapes/src/patterns.json`). Note that in-place rewriting of Layer 2 matches extends the current TypeScript `gh-wait` binary (and differs from `parley-vous`'s refusal-only `transforms/secrets.ts` helper); apply Layer 2 across payload strings, error diagnostics, `argv`, and `resolved`, exempting envelope keys and `DIGEST_KEYS` identically to Layer 1, and enforce the same post-redaction schema-validity refusal (exit `4`) so Layer 2 rewriting can never emit a schema-invalid record:
 
-| Pattern name              | Reference regex (`@flyingrobots/secret-shapes@0.1.0`)                              | Rust `regex` compatibility note (ASCII boundaries via `(?-u:...)` to match JS)                  |
-| ------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `aws.access_key_id`       | `\bAKIA[0-9A-Z]{16}\b`                                                             | Use ASCII word boundaries: `(?-u:\b)AKIA[0-9A-Z]{16}(?-u:\b)`                                   |
-| `github.token`            | `\bgh[opsur]_[A-Za-z0-9]{36}\b`                                                    | Use ASCII word boundaries: `(?-u:\b)gh[opsur]_[A-Za-z0-9]{36}(?-u:\b)`                          |
-| `github.fine_grained_pat` | `\bgithub_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}\b`                                   | Use ASCII word boundaries: `(?-u:\b)github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}(?-u:\b)`         |
-| `slack.token`             | `\bxox[abpr]-[0-9A-Za-z]{8,}(?:-[0-9A-Za-z]{8,}){0,3}\b`                           | Use ASCII word boundaries: `(?-u:\b)xox[abpr]-[0-9A-Za-z]{8,}(?:-[0-9A-Za-z]{8,}){0,3}(?-u:\b)` |
-| `google.api_key`          | `\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])`                                         | Use ASCII `(?-u:\b)` + linear-time post-match byte check (`![0-9A-Za-z_-]`)                     |
-| `pem.private_key`         | `-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`                                       | Direct `regex` match (no `\b` or `\s`)                                                          |
-| `jwt`                     | `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])` | Use ASCII `(?-u:\b)` + linear-time post-match byte check (`![0-9A-Za-z_-]`)                     |
-| `http.bearer_token`       | `\bBearer\s+[A-Za-z0-9._~+/=-]{20,}`                                               | Use ASCII `(?-u:\b)` (and JS-compatible whitespace class)                                       |
-| `npm.token`               | `\bnpm_[A-Za-z0-9]{36}\b`                                                          | Use ASCII word boundaries: `(?-u:\b)npm_[A-Za-z0-9]{36}(?-u:\b)`                                |
-| `stripe.live_key`         | `\b(?:sk\|rk)_live_[0-9A-Za-z]{10,}\b`                                             | Use ASCII word boundaries: `(?-u:\b)(?:sk\|rk)_live_[0-9A-Za-z]{10,}(?-u:\b)`                   |
+| Pattern name              | Reference regex (`@flyingrobots/secret-shapes@0.1.0`)                              | Rust matching note (ASCII boundaries & overlap-safe scanning)                                                        |
+| ------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `aws.access_key_id`       | `\bAKIA[0-9A-Z]{16}\b`                                                             | ASCII word boundaries `(?-u:\b)AKIA[0-9A-Z]{16}(?-u:\b)`                                                             |
+| `github.token`            | `\bgh[opsur]_[A-Za-z0-9]{36}\b`                                                    | ASCII word boundaries `(?-u:\b)gh[opsur]_[A-Za-z0-9]{36}(?-u:\b)`                                                    |
+| `github.fine_grained_pat` | `\bgithub_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}\b`                                   | ASCII word boundaries `(?-u:\b)github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}(?-u:\b)`                                   |
+| `slack.token`             | `\bxox[abpr]-[0-9A-Za-z]{8,}(?:-[0-9A-Za-z]{8,}){0,3}\b`                           | ASCII word boundaries `(?-u:\b)xox[abpr]-[0-9A-Za-z]{8,}(?:-[0-9A-Za-z]{8,}){0,3}(?-u:\b)` (compute maximal JS span) |
+| `google.api_key`          | `\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])`                                         | Overlap-safe `AIza` prefix scan (`match_indices`) + ASCII leading `\b` + trailing byte `![0-9A-Za-z_-]`              |
+| `pem.private_key`         | `-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`                                       | Direct `regex` match (no `\b` or `\s`)                                                                               |
+| `jwt`                     | `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])` | Overlap-safe `eyJ` prefix scan (`match_indices`) + ASCII leading `\b` + 3-part base64url scan + `![0-9A-Za-z_-]`     |
+| `http.bearer_token`       | `\bBearer\s+[A-Za-z0-9._~+/=-]{20,}`                                               | ASCII `(?-u:\b)` + ECMAScript whitespace `(c.is_whitespace() && c != '\u{85}') \|\| c == '\u{feff}'` + maximal token |
+| `npm.token`               | `\bnpm_[A-Za-z0-9]{36}\b`                                                          | ASCII word boundaries `(?-u:\b)npm_[A-Za-z0-9]{36}(?-u:\b)`                                                          |
+| `stripe.live_key`         | `\b(?:sk\|rk)_live_[0-9A-Za-z]{10,}\b`                                             | ASCII word boundaries `(?-u:\b)(?:sk\|rk)_live_[0-9A-Za-z]{10,}(?-u:\b)` (compute maximal JS span)                   |
 
-Using the Rust `regex` crate with explicit ASCII word-boundary semantics (`(?-u:\b)` so non-ASCII letters like `é` adjacent to a token still match as in JavaScript's `\b`) plus a 2-line trailing-character boundary check for `google.api_key` and `jwt` avoids backtracking engines (`fancy-regex`), guarantees linear-time matching, and preserves exact pattern parity with `@flyingrobots/secret-shapes@0.1.0`. Matched spans in emitted payload strings and error diagnostics are replaced with `[redacted]`, emit a corresponding `parley-vous.redaction@1.0.0` receipt event, and set `end.redacted = true`.
+Do **not** implement `google.api_key` or `jwt` with non-overlapping `regex::find_iter` plus a post-match trailing-byte filter: on overlapping strings such as `"AIza" + "0".repeat(25) + "-" + "AIza" + "1".repeat(35)`, a rejected match from `0..39` skips past the valid key starting at byte `30`. Scanning every candidate prefix occurrence (matching `parley-vous-core`'s `shapes.rs` approach, with exact ECMAScript whitespace `(c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'` for `http.bearer_token` and maximal JS-regex spans for variable-length patterns `jwt`, `http.bearer_token`, `slack.token`, and `stripe.live_key`) avoids backtracking engines (`fancy-regex`), stays linear-time, and preserves exact parity with `@flyingrobots/secret-shapes@0.1.0`. Matched spans are replaced with `[redacted]`, emit a corresponding `parley-vous.redaction@1.0.0` receipt event, and set `end.redacted = true`.
 
 ## Validation and drift mitigation
 
 To prevent wire-format drift between the TypeScript reference and the Rust adapter:
 
-1. **Compile-time payload safety:** Emit `GhWaitSnapshot` values serialized from Wesley-generated Rust types (`gh-wait-schema`, `#40` T06).
-2. **Schema-validated Rust integration tests:** In `crates/gh-wait-adapters`, validate every emitted NDJSON line (`run`, `receipt.head`, `result`, `error`, `warning`, `end`, `startup.failed`, `redaction`, `receipt.step`, `command`, `schema`) using `jsonschema` (Draft 2020-12) against [gh-wait.snapshot.schema.json](../../packages/gh-wait-schema/schemas/gh-wait.snapshot.schema.json) and the pinned Parley-vous `1.0.0` JSON Schemas, including custom format checks for `parley-vous-code`, `parley-vous-startup-code`, `parley-vous-semver`, `parley-vous-sha256`, `parley-vous-absolute-path`, and `json-pointer`.
+1. **Compile-time payload safety:** Assemble `GhWaitSnapshot` values from Wesley-generated Rust types (`gh-wait-schema`, `#40` T06) inside `crates/gh-wait-adapters/src/parley.rs`.
+2. **Schema-validated Rust integration tests (self-contained fixtures):** In `T12` (`#46`), commit copies of the 10 pinned Parley-vous `1.0.0` JSON Schemas into a crate-owned test fixture directory (`crates/gh-wait-adapters/tests/fixtures/parley-vous-schemas/`) with a SHA-256 self-check against the table above. Do **not** read from gitignored `node_modules/` (absent in the CI `rust-verify` job) and do **not** place them in `packages/gh-wait-schema/schemas/` (which would fail `bun run generate:check` as `schema.unrecorded`). Validate every emitted NDJSON line (`run`, `receipt.head`, `result`, `error`, `warning`, `end`, `startup.failed`, `redaction`, `receipt.step`, `command`, `schema`) using `jsonschema` (Draft 2020-12) against `gh_wait_schema::SNAPSHOT_SCHEMA_JSON` and the pinned fixture schemas, including custom format checks for `parley-vous-code`, `parley-vous-startup-code`, `parley-vous-semver`, `parley-vous-sha256`, `parley-vous-absolute-path`, and `json-pointer`.
 3. **Cross-runtime replay parity:** For standalone Rust history fixtures produced in `T12` (`#46`), validate records through a shared JSONL record validator (using `parley-vous/write`'s checker and `@flyingrobots/gh-wait-schema`, extracted or invoked alongside [replay.ts](../../experiments/replay.ts)), and for end-to-end recovery parity in `T16` (`#50`), run [replay.ts](../../experiments/replay.ts) over the complete experiment fixture layout (`injection.json`, `checks/history`, `review/history`, and `review/review.json`) produced by `experiments/recovery.test.ts` against the compiled Rust binary, alongside porting the CLI contract assertions from [cli.test.ts](../../tests/cli.test.ts).
 
 ## Consequences and migration path

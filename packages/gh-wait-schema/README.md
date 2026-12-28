@@ -18,9 +18,9 @@ authors:
 
 Table 1 lists the runtime requirement for consuming this package directly.
 
-| Component | Requirement | Notes |
-| --- | --- | --- |
-| Node.js | `>= 22` | Native ESM with JSON import attributes (`with { type: "json" }`). |
+| Component | Requirement | Notes                                                             |
+| --------- | ----------- | ----------------------------------------------------------------- |
+| Node.js   | `>= 22`     | Native ESM with JSON import attributes (`with { type: "json" }`). |
 
 _Table 1. Runtime prerequisite for `@flyingrobots/gh-wait-schema`. No bundler or third-party runtime dependencies are required._
 

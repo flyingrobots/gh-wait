@@ -18,11 +18,11 @@ authors:
 
 Install the runtime components listed in Table 1 before invoking `@flyingrobots/gh-wait`.
 
-| Component | Requirement | Notes |
-| --- | --- | --- |
-| Node.js | `>= 22` | Native ESM runtime; Bun is not required. |
+| Component               | Requirement                                                   | Notes                                           |
+| ----------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
+| Node.js                 | `>= 22`                                                       | Native ESM runtime; Bun is not required.        |
 | Native `gh-wait` binary | Installed via `cargo install gh-wait` or set in `GH_WAIT_BIN` | Executes the wait logic and Parley-vous writer. |
-| GitHub CLI (`gh`) | Authenticated (`gh auth status`) with `gh event listen` | Required for live GitHub pull request waits. |
+| GitHub CLI (`gh`)       | Authenticated (`gh auth status`) with `gh event listen`       | Required for live GitHub pull request waits.    |
 
 _Table 1. Runtime prerequisites for `@flyingrobots/gh-wait`. The package has zero third-party npm runtime dependencies beyond `@flyingrobots/gh-wait-schema`._
 

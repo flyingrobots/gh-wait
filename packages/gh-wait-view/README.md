@@ -18,10 +18,10 @@ authors:
 
 Install the runtime components listed in Table 1 before invoking `@flyingrobots/gh-wait-view`.
 
-| Component | Requirement | Notes |
-| --- | --- | --- |
-| Node.js | `>= 22` | Native ESM runtime; Bun and `gh` are not required. |
-| Native `gh-wait-view` binary | Installed via `cargo install gh-wait-view` or set in `GH_WAIT_VIEW_BIN` | Renders the offline history and DAG TUI. |
+| Component                    | Requirement                                                             | Notes                                              |
+| ---------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------- |
+| Node.js                      | `>= 22`                                                                 | Native ESM runtime; Bun and `gh` are not required. |
+| Native `gh-wait-view` binary | Installed via `cargo install gh-wait-view` or set in `GH_WAIT_VIEW_BIN` | Renders the offline history and DAG TUI.           |
 
 _Table 1. Runtime prerequisites for `@flyingrobots/gh-wait-view`. The shim carries zero third-party runtime dependencies beyond `@flyingrobots/gh-wait-schema`._
 

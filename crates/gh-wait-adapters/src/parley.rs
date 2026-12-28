@@ -42,7 +42,9 @@ use history::retain_history;
 use location::BookkeepingEntry;
 use redact::{REDACTED, ScrubOptions, SecretSet, scrub_pointer, scrub_value};
 use retention::run_receipt_retention;
-use schema_check::{is_parley_code, validate_error_payload, validate_snapshot_payload};
+use schema_check::{
+    is_parley_code, validate_error_payload, validate_snapshot_payload, validate_step_payload,
+};
 use startup::{
     HistoryState, SCHEMA_STARTUP_FAILED, build_envelope, prepare_run_context, serialize_json_line,
 };
@@ -1018,6 +1020,8 @@ fn detect_redaction_conflict(
             validate_error_payload(before),
             validate_error_payload(after),
         )
+    } else if schema_ref == SCHEMA_STEP {
+        (validate_step_payload(before), validate_step_payload(after))
     } else {
         return Vec::new();
     };

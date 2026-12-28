@@ -1198,3 +1198,66 @@ fn warning_redaction_conflict_refuses_invalid_code_and_exits_4() {
         "schema-invalid warning must not be written to history"
     );
 }
+
+#[test]
+fn receipt_step_redaction_conflict_refuses_invalid_record_and_exits_4() {
+    let schemas = SchemaRegistry::load();
+    let temp = TempDir::new().unwrap();
+    let history_dir = temp.path().join("history");
+    fs::create_dir_all(temp.path().join("work")).unwrap();
+
+    let mut cfg = base_config(temp.path(), Some(&history_dir));
+    cfg.env.insert("GH_TOKEN".to_owned(), "decision".to_owned());
+
+    let mut writer =
+        ParleyWriter::start(cfg, BufferSink::new(), BufferSink::new()).expect("start must succeed");
+    let receipt_path = writer.receipt_path().to_path_buf();
+    let history_path = writer
+        .history_path()
+        .expect("history must be active")
+        .to_path_buf();
+
+    writer.step(
+        "selected fallback endpoint",
+        "primary returned 503",
+        Some(json!({ "attempt": 1 })),
+    );
+    assert!(
+        writer.redaction_refused(),
+        "receipt.step whose required `decision` key was redacted must be refused"
+    );
+    assert_eq!(
+        writer.end(0),
+        4,
+        "refused receipt.step must close the run with protocol failure status 4"
+    );
+
+    let (stdout, stderr) = writer.into_sinks();
+    let stdout_records = schemas.validate_ndjson("stdout", stdout.as_str());
+    assert_eq!(stdout_records.last().unwrap()["status"], 4);
+
+    let stderr_records = schemas.validate_ndjson("stderr", stderr.as_str());
+    assert!(
+        stderr_records
+            .iter()
+            .any(|r| r["event"] == "error" && r["code"] == "redaction.schema_conflict"),
+        "stderr must record redaction.schema_conflict, got {stderr_records:?}"
+    );
+
+    let receipt_records = schemas.validate_ndjson(
+        "receipt",
+        &fs::read_to_string(&receipt_path).expect("receipt must exist"),
+    );
+    assert!(
+        !receipt_records.iter().any(|r| r["event"] == "receipt.step"),
+        "schema-invalid receipt.step must not be written to receipt"
+    );
+    let history_records = schemas.validate_ndjson(
+        "history",
+        &fs::read_to_string(&history_path).expect("history must exist"),
+    );
+    assert!(
+        !history_records.iter().any(|r| r["event"] == "receipt.step"),
+        "schema-invalid receipt.step must not be written to history"
+    );
+}

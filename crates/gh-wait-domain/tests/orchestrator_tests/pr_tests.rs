@@ -1,0 +1,866 @@
+//! Pull-request orchestrator (`wait_pr`) tests covering W-16..W-22, merge
+//! conflicts (#66), subscription release, watchdog reattach, SIGCONT recovery,
+//! timeout final read, subscription limits, interrupts, ETA, and review mode.
+
+use core::future::Future;
+use core::pin::pin;
+use core::task::Poll;
+use core::time::Duration;
+use std::collections::BTreeMap;
+
+use gh_wait_domain::eta::DurationHistory;
+use gh_wait_domain::listen::Trigger;
+use gh_wait_domain::orchestrator::{WATCHDOG_INTERVAL, WaitReport, wait_pr};
+use gh_wait_domain::ports::{NoopSignal, PortError};
+use gh_wait_domain::wait::{Check, Outcome, PrSnapshot, Review};
+use gh_wait_schema::{GhWaitSnapshotOutcome, GhWaitSnapshotTrigger};
+
+use crate::fakes::{
+    FakeClock, FakePullRequest, FakeSignalPort, HEAD, InteractivePrPort, MOVED_HEAD, RecordingSink,
+    StreamEnding, actions_check, checks_target, noop_cx, poll_ready, pr_snap, review_target,
+};
+
+#[test]
+fn w16_waits_for_expected_check_that_registers_late() {
+    let port = FakePullRequest::new(
+        vec![
+            pr_snap(&[("CodeRabbit", "SKIPPED")]),
+            pr_snap(&[("CodeRabbit", "SKIPPED"), ("ci", "SUCCESS")]),
+        ],
+        StreamEnding::StaysOpen,
+    );
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let report = poll_ready(wait_pr(
+        &mut sink,
+        &checks_target(5, Some(vec!["ci"])),
+        &port,
+        &clock,
+        &NoopSignal,
+    ));
+
+    assert_eq!(
+        report,
+        WaitReport {
+            outcome: Outcome::Passed,
+            exit_code: 0,
+        }
+    );
+    assert_eq!(port.reads(), 2);
+    assert_eq!(sink.errors, Vec::new());
+    let summary: Vec<_> = sink
+        .results
+        .iter()
+        .map(|r| (r.outcome, r.trigger, r.pending))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (
+                GhWaitSnapshotOutcome::Waiting,
+                GhWaitSnapshotTrigger::Attach,
+                1
+            ),
+            (
+                GhWaitSnapshotOutcome::Passed,
+                GhWaitSnapshotTrigger::Stop,
+                0
+            ),
+        ]
+    );
+}
+
+#[test]
+fn w17_stops_as_superseded_when_head_moves() {
+    let mut moved = pr_snap(&[("ci", "PENDING")]);
+    moved.head = MOVED_HEAD.to_owned();
+    let port = FakePullRequest::new(
+        vec![pr_snap(&[("ci", "PENDING")]), moved],
+        StreamEnding::StaysOpen,
+    );
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let report = poll_ready(wait_pr(
+        &mut sink,
+        &checks_target(5, None),
+        &port,
+        &clock,
+        &NoopSignal,
+    ));
+
+    assert_eq!(
+        report,
+        WaitReport {
+            outcome: Outcome::Superseded,
+            exit_code: 5,
+        }
+    );
+    let last = sink.results.last().expect("terminal snapshot");
+    assert_eq!(last.outcome, GhWaitSnapshotOutcome::Superseded);
+    assert_eq!(last.actual.as_deref(), Some(MOVED_HEAD));
+    assert_eq!(sink.end_code, Some(5));
+}
+
+#[test]
+fn w18_reads_once_more_after_dropped_subscription_and_reports_disconnected() {
+    let port = FakePullRequest::new(vec![pr_snap(&[("ci", "PENDING")])], StreamEnding::Drops);
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let report = poll_ready(wait_pr(
+        &mut sink,
+        &checks_target(5, None),
+        &port,
+        &clock,
+        &NoopSignal,
+    ));
+
+    assert_eq!(
+        report,
+        WaitReport {
+            outcome: Outcome::Disconnected,
+            exit_code: 9,
+        }
+    );
+    assert_eq!(port.reads(), 2);
+    assert_eq!(sink.errors.len(), 1);
+    assert_eq!(sink.errors[0].code, "github.disconnected");
+    assert_eq!(
+        sink.results.last().map(|r| r.outcome),
+        Some(GhWaitSnapshotOutcome::Disconnected)
+    );
+}
+
+#[test]
+fn w19_lets_final_read_after_dropped_subscription_decide() {
+    let port = FakePullRequest::new(
+        vec![pr_snap(&[("ci", "PENDING")]), pr_snap(&[("ci", "SUCCESS")])],
+        StreamEnding::Drops,
+    );
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let report = poll_ready(wait_pr(
+        &mut sink,
+        &checks_target(5, None),
+        &port,
+        &clock,
+        &NoopSignal,
+    ));
+
+    assert_eq!(
+        report,
+        WaitReport {
+            outcome: Outcome::Passed,
+            exit_code: 0,
+        }
+    );
+    assert_eq!(sink.errors, Vec::new());
+    assert_eq!(
+        sink.results.last().map(|r| r.outcome),
+        Some(GhWaitSnapshotOutcome::Passed)
+    );
+}
+
+#[test]
+fn w20_counts_only_current_actions_job_in_either_order() {
+    let old = actions_check(
+        "ci",
+        "CANCELLED",
+        1204,
+        "CI",
+        "pull_request",
+        "github-actions",
+        None,
+    );
+    let next = actions_check(
+        "ci",
+        "SUCCESS",
+        1205,
+        "CI",
+        "pull_request",
+        "github-actions",
+        None,
+    );
+    let latest = actions_check(
+        "ci",
+        "SUCCESS",
+        1206,
+        "CI",
+        "pull_request",
+        "github-actions",
+        None,
+    );
+
+    let pending_snap = PrSnapshot {
+        checks: vec![
+            actions_check(
+                "ci",
+                "PENDING",
+                1204,
+                "CI",
+                "pull_request",
+                "github-actions",
+                None,
+            ),
+            actions_check(
+                "ci",
+                "PENDING",
+                1205,
+                "CI",
+                "pull_request",
+                "github-actions",
+                Some("2020-01-01T00:00:00Z"),
+            ),
+        ],
+        ..pr_snap(&[])
+    };
+
+    for expect in [None, Some(vec!["ci"])] {
+        for ordered in [
+            vec![old.clone(), next.clone(), latest.clone()],
+            vec![latest.clone(), next.clone(), old.clone()],
+        ] {
+            let final_snap = PrSnapshot {
+                checks: ordered,
+                ..pr_snap(&[])
+            };
+            let port = FakePullRequest::new(
+                vec![pending_snap.clone(), final_snap],
+                StreamEnding::StaysOpen,
+            );
+            let mut sink = RecordingSink::default();
+            let clock = FakeClock::new(1_700_000_000_000);
+            let report = poll_ready(wait_pr(
+                &mut sink,
+                &checks_target(5, expect.clone()),
+                &port,
+                &clock,
+                &NoopSignal,
+            ));
+
+            assert_eq!(report.outcome, Outcome::Passed);
+            assert_eq!(report.exit_code, 0);
+            assert_eq!(sink.results.len(), 2);
+            assert_eq!(sink.results[0].outcome, GhWaitSnapshotOutcome::Waiting);
+            assert_eq!(sink.results[0].count, 1);
+            assert_eq!(sink.results[0].pending, 1);
+            let waiting = sink.results[0]
+                .waiting_for
+                .as_ref()
+                .expect("waiting_for must list pending ci");
+            assert_eq!(waiting.len(), 1);
+            assert_eq!(waiting[0].name, "ci");
+            assert!(waiting[0].elapsed_seconds.is_some());
+
+            assert_eq!(sink.results[1].outcome, GhWaitSnapshotOutcome::Passed);
+            assert_eq!(sink.results[1].count, 1);
+            assert_eq!(sink.results[1].pending, 0);
+        }
+    }
+}
+
+#[test]
+fn w21_keeps_current_cancellation_or_failure() {
+    for state in ["CANCELLED", "FAILURE"] {
+        let snap = PrSnapshot {
+            checks: vec![
+                actions_check("ci", state, 2, "CI", "pull_request", "github-actions", None),
+                actions_check(
+                    "ci",
+                    "SUCCESS",
+                    1,
+                    "CI",
+                    "pull_request",
+                    "github-actions",
+                    None,
+                ),
+            ],
+            ..pr_snap(&[])
+        };
+        let port = FakePullRequest::new(vec![snap], StreamEnding::StaysOpen);
+        let mut sink = RecordingSink::default();
+        let clock = FakeClock::new(1_700_000_000_000);
+        let report = poll_ready(wait_pr(
+            &mut sink,
+            &checks_target(5, None),
+            &port,
+            &clock,
+            &NoopSignal,
+        ));
+
+        assert_eq!(report.outcome, Outcome::Failed);
+        assert_eq!(report.exit_code, 1);
+        assert_eq!(sink.results.len(), 1);
+        assert_eq!(sink.results[0].count, 1);
+        assert_eq!(sink.results[0].pending, 0);
+    }
+}
+
+#[test]
+fn w22_keeps_independent_and_ambiguous_same_name_failures() {
+    let ok = actions_check(
+        "ci",
+        "SUCCESS",
+        2,
+        "CI",
+        "pull_request",
+        "github-actions",
+        None,
+    );
+    let cases = [
+        vec![
+            actions_check(
+                "ci",
+                "FAILURE",
+                1,
+                "W_one",
+                "pull_request",
+                "github-actions",
+                None,
+            ),
+            actions_check(
+                "ci",
+                "SUCCESS",
+                2,
+                "W_two",
+                "pull_request",
+                "github-actions",
+                None,
+            ),
+        ],
+        vec![
+            actions_check("ci", "FAILURE", 1, "CI", "push", "github-actions", None),
+            ok.clone(),
+        ],
+        vec![
+            actions_check("ci", "FAILURE", 1, "CI", "pull_request", "other-app", None),
+            ok.clone(),
+        ],
+        vec![
+            Check {
+                name: "ci".to_owned(),
+                state: "FAILURE".to_owned(),
+                started_at: None,
+                suite: None,
+            },
+            ok.clone(),
+        ],
+        vec![
+            actions_check(
+                "ci",
+                "FAILURE",
+                1,
+                "CI",
+                "pull_request",
+                "github-actions",
+                None,
+            ),
+            actions_check(
+                "ci",
+                "SUCCESS",
+                1,
+                "CI",
+                "pull_request",
+                "github-actions",
+                None,
+            ),
+            ok,
+        ],
+    ];
+
+    for checks in cases {
+        let port = FakePullRequest::new(
+            vec![PrSnapshot {
+                checks,
+                ..pr_snap(&[])
+            }],
+            StreamEnding::StaysOpen,
+        );
+        let mut sink = RecordingSink::default();
+        let clock = FakeClock::new(1_700_000_000_000);
+        let report = poll_ready(wait_pr(
+            &mut sink,
+            &checks_target(5, None),
+            &port,
+            &clock,
+            &NoopSignal,
+        ));
+        assert_eq!(report.outcome, Outcome::Failed);
+        assert_eq!(report.exit_code, 1);
+    }
+}
+
+#[test]
+fn fails_fast_on_attach_when_pr_is_dirty_with_no_checks_running() {
+    let mut dirty = pr_snap(&[("CodeRabbit", "SKIPPED")]);
+    dirty.merge_state_status = Some("DIRTY".to_owned());
+    dirty.mergeable = Some("CONFLICTING".to_owned());
+    dirty.base_ref_name = Some("develop".to_owned());
+
+    let port = FakePullRequest::new(vec![dirty], StreamEnding::StaysOpen);
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let report = poll_ready(wait_pr(
+        &mut sink,
+        &checks_target(5, Some(vec!["ci"])),
+        &port,
+        &clock,
+        &NoopSignal,
+    ));
+
+    assert_eq!(report.outcome, Outcome::Unavailable);
+    assert_eq!(report.exit_code, 2);
+    assert_eq!(port.reads(), 1);
+    assert_eq!(sink.results.len(), 1);
+    assert_eq!(sink.results[0].outcome, GhWaitSnapshotOutcome::Unavailable);
+    assert_eq!(sink.results[0].trigger, GhWaitSnapshotTrigger::Stop);
+    assert_eq!(sink.results[0].pending, 1);
+    assert_eq!(sink.errors.len(), 1);
+    assert_eq!(sink.errors[0].code, "github.merge_conflict");
+    assert!(sink.errors[0].problem.contains("mergeStateStatus=DIRTY"));
+    assert!(
+        sink.errors[0]
+            .remedy
+            .as_deref()
+            .unwrap_or("")
+            .contains("origin/develop")
+    );
+}
+
+#[test]
+fn fails_fast_on_event_when_pr_transitions_to_dirty() {
+    let mut clean_pending = pr_snap(&[("CodeRabbit", "SKIPPED")]);
+    clean_pending.merge_state_status = Some("CLEAN".to_owned());
+    clean_pending.base_ref_name = Some("main".to_owned());
+
+    let mut dirty = pr_snap(&[("CodeRabbit", "SKIPPED")]);
+    dirty.merge_state_status = Some("DIRTY".to_owned());
+    dirty.base_ref_name = Some("main".to_owned());
+
+    let port = FakePullRequest::new(vec![clean_pending, dirty], StreamEnding::StaysOpen);
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let report = poll_ready(wait_pr(
+        &mut sink,
+        &checks_target(5, Some(vec!["ci"])),
+        &port,
+        &clock,
+        &NoopSignal,
+    ));
+
+    assert_eq!(report.outcome, Outcome::Unavailable);
+    assert_eq!(report.exit_code, 2);
+    assert_eq!(port.reads(), 2);
+    let pairs: Vec<_> = sink
+        .results
+        .iter()
+        .map(|r| (r.outcome, r.trigger))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            (
+                GhWaitSnapshotOutcome::Waiting,
+                GhWaitSnapshotTrigger::Attach
+            ),
+            (
+                GhWaitSnapshotOutcome::Unavailable,
+                GhWaitSnapshotTrigger::Stop
+            ),
+        ]
+    );
+    assert_eq!(sink.errors.len(), 1);
+    assert_eq!(sink.errors[0].code, "github.merge_conflict");
+    assert!(
+        sink.errors[0]
+            .remedy
+            .as_deref()
+            .unwrap_or("")
+            .contains("origin/main")
+    );
+}
+
+#[test]
+fn does_not_fail_fast_on_clean_pr_waiting_for_checks() {
+    let mut clean_waiting = pr_snap(&[("CodeRabbit", "SKIPPED")]);
+    clean_waiting.merge_state_status = Some("CLEAN".to_owned());
+    clean_waiting.mergeable = Some("MERGEABLE".to_owned());
+    clean_waiting.base_ref_name = Some("main".to_owned());
+
+    let mut clean_passed = pr_snap(&[("CodeRabbit", "SKIPPED"), ("ci", "SUCCESS")]);
+    clean_passed.merge_state_status = Some("CLEAN".to_owned());
+    clean_passed.mergeable = Some("MERGEABLE".to_owned());
+    clean_passed.base_ref_name = Some("main".to_owned());
+
+    let port = FakePullRequest::new(vec![clean_waiting, clean_passed], StreamEnding::StaysOpen);
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let report = poll_ready(wait_pr(
+        &mut sink,
+        &checks_target(5, Some(vec!["ci"])),
+        &port,
+        &clock,
+        &NoopSignal,
+    ));
+
+    assert_eq!(report.outcome, Outcome::Passed);
+    assert_eq!(report.exit_code, 0);
+    assert_eq!(sink.errors, Vec::new());
+    assert_eq!(port.reads(), 2);
+}
+
+#[test]
+fn releases_owned_subscription_without_aborting_read_after_terminal_settle() {
+    let port = InteractivePrPort::new(
+        vec![
+            Ok(pr_snap(&[("ci", "PENDING")])),
+            Ok(pr_snap(&[("ci", "FAILURE")])),
+        ],
+        vec![vec![Ok(Trigger::Event)]],
+    );
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let target = checks_target(30, None);
+    let mut cx = noop_cx();
+
+    let report = {
+        let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &NoopSignal));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(port.read_count(), 1);
+        assert_eq!(port.stream_count(), 1);
+        assert!(!port.stream(0).was_dropped());
+
+        clock.advance(Duration::from_secs(2));
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(report) => report,
+            Poll::Pending => panic!("expected terminal settle read to finish wait_pr"),
+        }
+    };
+
+    assert_eq!(report.outcome, Outcome::Failed);
+    assert_eq!(report.exit_code, 1);
+    assert_eq!(port.read_count(), 2);
+    assert_eq!(port.read_aborted_count(), 0);
+    assert!(
+        port.stream(0).was_dropped(),
+        "owned subscription stream must be dropped immediately after terminal settle"
+    );
+}
+
+#[test]
+fn watchdog_clock_gap_triggers_reattach_and_recovery_probe_decides() {
+    let port = InteractivePrPort::new(
+        vec![
+            Ok(pr_snap(&[("ci", "PENDING")])),
+            Ok(pr_snap(&[("ci", "SUCCESS")])),
+        ],
+        vec![vec![Ok(Trigger::Attach)]],
+    );
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let target = checks_target(60, None);
+    let mut cx = noop_cx();
+
+    let report = {
+        let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &NoopSignal));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(port.read_count(), 1);
+        assert_eq!(port.stream_count(), 1);
+
+        clock.jump_wall_clock(Duration::from_secs(6));
+        clock.advance(WATCHDOG_INTERVAL);
+
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(report) => report,
+            Poll::Pending => panic!("expected recovery probe after watchdog reattach to decide"),
+        }
+    };
+
+    assert_eq!(report.outcome, Outcome::Passed);
+    assert_eq!(report.exit_code, 0);
+    assert!(port.stream(0).was_dropped());
+    assert_eq!(
+        port.stream_count(),
+        1,
+        "decisive recovery probe should not open a second event stream"
+    );
+    assert_eq!(port.read_count(), 2);
+}
+
+#[test]
+fn sigcont_recovery_probe_falls_back_to_reattached_listener_when_probe_fails() {
+    let port = InteractivePrPort::new(
+        vec![
+            Ok(pr_snap(&[("ci", "PENDING")])),
+            Err(PortError::unavailable("network resuming")),
+            Ok(pr_snap(&[("ci", "PENDING")])),
+            Ok(pr_snap(&[("ci", "SUCCESS")])),
+        ],
+        vec![vec![Ok(Trigger::Attach)], vec![Ok(Trigger::Attach)]],
+    );
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let signals = FakeSignalPort::default();
+    let target = checks_target(60, None);
+    let mut cx = noop_cx();
+
+    let report = {
+        let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &signals));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(port.read_count(), 1);
+        assert_eq!(port.stream_count(), 1);
+
+        signals.trigger_resume();
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        assert!(port.stream(0).was_dropped());
+        assert_eq!(port.stream_count(), 2);
+        assert_eq!(port.read_count(), 3);
+
+        port.stream(1).push(Ok(Trigger::Event));
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(report) => report,
+            Poll::Pending => panic!("expected reattached stream event to settle wait_pr"),
+        }
+    };
+
+    assert_eq!(report.outcome, Outcome::Passed);
+    assert_eq!(report.exit_code, 0);
+    assert_eq!(sink.errors, Vec::new());
+}
+
+#[test]
+fn expired_connection_after_clock_gap_reattaches_before_watchdog_tick() {
+    let port = InteractivePrPort::new(
+        vec![
+            Ok(pr_snap(&[("ci", "PENDING")])),
+            Ok(pr_snap(&[("ci", "SUCCESS")])),
+        ],
+        vec![vec![Ok(Trigger::Attach)]],
+    );
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let target = checks_target(60, None);
+    let mut cx = noop_cx();
+
+    let report = {
+        let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &NoopSignal));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+
+        clock.jump_wall_clock(Duration::from_secs(6));
+        port.stream(0).close();
+
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(report) => report,
+            Poll::Pending => panic!("expected sleep-gap drop to reattach and recover"),
+        }
+    };
+
+    assert_eq!(report.outcome, Outcome::Passed);
+    assert_eq!(report.exit_code, 0);
+    assert_eq!(sink.errors, Vec::new());
+}
+
+#[test]
+fn timeout_performs_final_read_and_either_times_out_or_decides() {
+    let mut cx = noop_cx();
+
+    // (a) Final read still pending -> Timeout (exit 8), no error diagnostic.
+    {
+        let port = InteractivePrPort::new(
+            vec![
+                Ok(pr_snap(&[("ci", "PENDING")])),
+                Ok(pr_snap(&[("ci", "PENDING")])),
+            ],
+            vec![vec![Ok(Trigger::Attach)]],
+        );
+        let mut sink = RecordingSink::default();
+        let clock = FakeClock::new(1_700_000_000_000);
+        let target = checks_target(5, None);
+
+        let report = {
+            let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &NoopSignal));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+            clock.advance(Duration::from_secs(5));
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(report) => report,
+                Poll::Pending => panic!("expected timeout after 5s"),
+            }
+        };
+        assert_eq!(report.outcome, Outcome::Timeout);
+        assert_eq!(report.exit_code, 8);
+        assert_eq!(port.read_count(), 2);
+        assert_eq!(sink.errors, Vec::new());
+        assert_eq!(
+            sink.results.last().map(|r| r.outcome),
+            Some(GhWaitSnapshotOutcome::Timeout)
+        );
+    }
+
+    // (b) Final read sees Passed -> Passed (exit 0).
+    {
+        let port = InteractivePrPort::new(
+            vec![
+                Ok(pr_snap(&[("ci", "PENDING")])),
+                Ok(pr_snap(&[("ci", "SUCCESS")])),
+            ],
+            vec![vec![Ok(Trigger::Attach)]],
+        );
+        let mut sink = RecordingSink::default();
+        let clock = FakeClock::new(1_700_000_000_000);
+        let target = checks_target(5, None);
+
+        let report = {
+            let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &NoopSignal));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+            clock.advance(Duration::from_secs(5));
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(report) => report,
+                Poll::Pending => panic!("expected timeout final read to pass"),
+            }
+        };
+        assert_eq!(report.outcome, Outcome::Passed);
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(port.read_count(), 2);
+    }
+}
+
+#[test]
+fn subscription_limit_error_emits_diagnostic_and_exits_2() {
+    let port = InteractivePrPort::new(
+        vec![],
+        vec![vec![Err(PortError::subscription_limit(
+            "HTTP 422 EventSubscription.limit_exceeded",
+        ))]],
+    );
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let report = poll_ready(wait_pr(
+        &mut sink,
+        &checks_target(30, None),
+        &port,
+        &clock,
+        &NoopSignal,
+    ));
+
+    assert_eq!(report.outcome, Outcome::Unavailable);
+    assert_eq!(report.exit_code, 2);
+    assert_eq!(sink.errors.len(), 1);
+    assert_eq!(sink.errors[0].code, "github.subscription_limit");
+    assert!(
+        sink.errors[0]
+            .remedy
+            .as_deref()
+            .unwrap_or("")
+            .contains("/event-subscriptions")
+    );
+}
+
+#[test]
+fn interrupt_stops_wait_pr_with_exit_130_and_propagates_sink_failure_override() {
+    let port = InteractivePrPort::new(
+        vec![Ok(pr_snap(&[("ci", "PENDING")]))],
+        vec![vec![Ok(Trigger::Attach)]],
+    );
+    let mut sink = RecordingSink::with_sink_failure_override(4);
+    let clock = FakeClock::new(1_700_000_000_000);
+    let signals = FakeSignalPort::default();
+    let target = checks_target(30, None);
+    let mut cx = noop_cx();
+
+    let report = {
+        let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &signals));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+
+        signals.trigger_interrupt();
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(report) => report,
+            Poll::Pending => panic!("expected interrupt to stop wait_pr immediately"),
+        }
+    };
+
+    assert_eq!(report.outcome, Outcome::Interrupted);
+    assert_eq!(sink.end_code, Some(130));
+    assert_eq!(
+        report.exit_code, 4,
+        "effective exit code from ParleySinkPort::end must propagate"
+    );
+    assert!(port.stream(0).was_dropped());
+    assert_eq!(sink.errors, Vec::new());
+}
+
+#[test]
+fn wait_pr_enriches_eta_from_history_and_supports_review_mode() {
+    let mut durations = BTreeMap::new();
+    durations.insert("ci".to_owned(), vec![100, 120, 140]);
+    let history = DurationHistory {
+        durations,
+        basis: "recent completed runs".to_owned(),
+        basis_by_name: BTreeMap::new(),
+    };
+    let port = FakePullRequest::new(
+        vec![
+            PrSnapshot {
+                checks: vec![Check {
+                    name: "ci".to_owned(),
+                    state: "PENDING".to_owned(),
+                    started_at: Some("2026-01-01T00:00:00Z".to_owned()),
+                    suite: None,
+                }],
+                ..pr_snap(&[])
+            },
+            pr_snap(&[("ci", "SUCCESS")]),
+        ],
+        StreamEnding::StaysOpen,
+    )
+    .with_history(history);
+
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_767_225_620_000);
+    let report = poll_ready(wait_pr(
+        &mut sink,
+        &checks_target(30, None),
+        &port,
+        &clock,
+        &NoopSignal,
+    ));
+    assert_eq!(report.outcome, Outcome::Passed);
+    let waiting = &sink.results[0];
+    let eta = waiting
+        .eta
+        .as_ref()
+        .expect("ETA must be computed from history");
+    assert_eq!(eta.remaining_seconds, Some(100));
+    assert_eq!(eta.sample_count, 3);
+
+    let review_port = FakePullRequest::new(
+        vec![
+            pr_snap(&[]),
+            PrSnapshot {
+                reviews: vec![Review {
+                    head: HEAD.to_owned(),
+                    login: "CodeRabbitAI[bot]".to_owned(),
+                    state: "APPROVED".to_owned(),
+                }],
+                ..pr_snap(&[])
+            },
+        ],
+        StreamEnding::StaysOpen,
+    );
+    let mut review_sink = RecordingSink::default();
+    let review_report = poll_ready(wait_pr(
+        &mut review_sink,
+        &review_target(30, "coderabbitai[bot]"),
+        &review_port,
+        &clock,
+        &NoopSignal,
+    ));
+    assert_eq!(review_report.outcome, Outcome::Reviewed);
+    assert_eq!(review_report.exit_code, 0);
+    assert_eq!(
+        review_sink.results[0]
+            .waiting_for
+            .as_ref()
+            .and_then(|items| items.first())
+            .map(|item| (item.name.as_str(), item.state.as_str())),
+        Some(("coderabbitai[bot]", "AWAITING_REVIEW"))
+    );
+}

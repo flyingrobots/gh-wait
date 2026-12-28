@@ -11,5 +11,16 @@ repository.workspace = true
 name = "gh-wait"
 path = "src/main.rs"
 
+[dependencies]
+gh-wait-adapters = { path = "../gh-wait-adapters" }
+gh-wait-domain = { path = "../gh-wait-domain" }
+gh-wait-schema = { path = "../gh-wait-schema" }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "signal", "time"] }
+
+[dev-dependencies]
+jsonschema = { version = "0.68", default-features = false }
+tempfile = "3"
+
 [lints]
 workspace = true

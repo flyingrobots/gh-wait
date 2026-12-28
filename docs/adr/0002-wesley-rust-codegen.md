@@ -31,7 +31,7 @@ We reject **Option B** (running Wesley from a Cargo `build.rs` script) because i
 
 Today [spec/generate/Dockerfile](../../spec/generate/Dockerfile) installs the pinned Wesley generators in a `fetch` stage, copies the binaries into a `generate` stage, proves only loopback (`lo`) is present under `--network=none`, and emits Draft 2020-12 JSON Schemas, TypeScript message types, and the TypeScript CLI parser/types. [scripts/generate.ts](../../scripts/generate.ts) writes those artifacts into `packages/gh-wait-schema/` and records input and output SHA-256 digests in [packages/gh-wait-schema/schemas/manifest.json](../../packages/gh-wait-schema/schemas/manifest.json).
 
-The Rust port needs native Rust message types and a Rust CLI parser generated from the exact same SDLs, without weakening hermeticity or blocking `crates.io` publication of `gh-wait-schema`, `gh-wait-domain`, `gh-wait-adapters`, `gh-wait-cli`, and `gh-wait-view`.
+The Rust port needs native Rust message types and a Rust CLI parser generated from the same SDLs, without weakening hermeticity or blocking `crates.io` publication of `gh-wait-schema`, `gh-wait-domain`, `gh-wait-adapters`, `gh-wait-cli`, and `gh-wait-view`.
 
 ## Pinned generator versions
 
@@ -139,7 +139,7 @@ Inspected directly in `wesley-parley-vous@v0.1.0-alpha.3` and `wesley-cli@d64d69
   - Preserves the proven `--network=none` hermetic generation pipeline documented in [npm distribution](../topics/npm-distribution/README.md#hermetic-wesley-regeneration-proof-18).
   - Downstream `crates.io` consumers build `gh-wait` and `gh-wait-schema` with standard `cargo build` and zero dependency on Docker, Bun, or Wesley toolchains.
   - Matches the existing tamper-detection model (`bun run generate:check` in CI and `checkFresh` unit tests in [tests/generate.test.ts](../../tests/generate.test.ts)).
-  - Emits JSON Schema, TypeScript, and Rust in one atomic pass from the exact same lowered IR and pinned generator binaries, preventing cross-language contract drift.
+  - Emits all message outputs (JSON Schema, TypeScript, and Rust) from one shared lowered `ir.json` (`spec/gh-wait.graphql`) and both CLI outputs (TypeScript and Rust) via `wesley-cli generate` (`spec/gh-wait-cli.graphql`) inside the same pinned hermetic Docker stage. Because the two SDLs lower separately, cross-contract agreement (such as lowercase message outcome strings versus uppercase CLI enum variants) remains verified by contract tests in `T06` and `T16`.
 - **Cons**:
   - Generated `.rs` files live in Git and must be regenerated via `bun run generate` whenever `spec/gh-wait.graphql` or `spec/gh-wait-cli.graphql` changes.
   - Contributors modifying SDLs need Docker installed locally (or CI to flag drift), which is already true for the TypeScript pipeline.
@@ -150,7 +150,7 @@ Inspected directly in `wesley-parley-vous@v0.1.0-alpha.3` and `wesley-cli@d64d69
   - Avoids committing generated `.rs` files to Git.
 - **Cons**:
   - Breaks `crates.io` builds: `wesley-cli` is currently git-pinned (`wesleyCliRev`) and not published on `crates.io`, and `crates.io` prohibits git dependencies in published crates.
-  - Even if published, invoking codegen inside `build.rs` couples every downstream `cargo build` to Wesley crate compile times, breaks offline builds if binaries are fetched, and duplicates the single lowering/manifest verification pipeline already owned by `spec/generate/Dockerfile`.
+  - Even if published, invoking codegen inside `build.rs` couples every downstream `cargo build` to Wesley crate compile times, breaks offline builds if binaries are fetched, and duplicates the hermetic Docker lowering and manifest verification pipeline already owned by `spec/generate/Dockerfile`.
 
 ## Consequences and verification gaps
 

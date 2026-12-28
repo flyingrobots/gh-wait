@@ -1474,3 +1474,83 @@ fn jwt_secret_shape_scan_preserves_overlaps_and_scales_linearly() {
         "JWT scan on 64KB adversarial -eyJ input must run linearly, took {elapsed:?}"
     );
 }
+
+#[test]
+fn history_days_accepts_float_and_scientific_integers_matching_ts_writer() {
+    for raw_days in ["30.0", "3e1"] {
+        let temp = TempDir::new().unwrap();
+        let history_dir = temp.path().join("history");
+        fs::create_dir_all(temp.path().join("work")).unwrap();
+        fs::create_dir_all(&history_dir).unwrap();
+
+        // 2025-12-05 is 23 days before FIXED_TIME_MS (2025-12-28): kept under
+        // a 30-day window, deleted under the 14-day default.
+        let segment = history_dir.join("2025-12-05.jsonl");
+        fs::write(&segment, "{}\n").unwrap();
+
+        let mut cfg = base_config(temp.path(), Some(&history_dir));
+        cfg.env
+            .insert(HISTORY_DAYS_ENV.to_owned(), raw_days.to_owned());
+        let mut writer = ParleyWriter::start(cfg, BufferSink::new(), BufferSink::new()).unwrap();
+        assert_eq!(writer.end(0), 0);
+        assert!(
+            segment.exists(),
+            "PARLEY_VOUS_HISTORY_DAYS={raw_days} must keep 23-day-old segment 2025-12-05.jsonl"
+        );
+    }
+}
+
+#[test]
+fn relative_home_directory_is_rejected_as_xdg_fallback() {
+    let temp = TempDir::new().unwrap();
+    let work = temp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    // Block repo-local `.parley-vous` by making it a regular file.
+    fs::write(work.join(".parley-vous"), "not a dir").unwrap();
+
+    let mut cfg = base_config(temp.path(), None);
+    cfg.env.remove("XDG_STATE_HOME");
+    cfg.home = Some(PathBuf::from("relative-home"));
+
+    let Err(failure) = ParleyWriter::start(cfg, BufferSink::new(), BufferSink::new()) else {
+        panic!("relative home must not produce a relative fallback receipt path");
+    };
+    assert_eq!(failure.exit_code, 3);
+    assert_eq!(failure.code, "startup.receipt_unwritable");
+}
+
+#[test]
+fn credential_shape_in_working_directory_path_relocates_receipt_to_xdg() {
+    let schemas = SchemaRegistry::load();
+    let temp = TempDir::new().unwrap();
+    let token_dir = temp.path().join("ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    fs::create_dir_all(&token_dir).unwrap();
+
+    let mut cfg = base_config(temp.path(), None);
+    cfg.cwd = token_dir;
+
+    let mut writer = ParleyWriter::start(cfg, BufferSink::new(), BufferSink::new())
+        .expect("should relocate away from credential-shaped cwd to XDG state");
+    let receipt_path = writer.receipt_path().to_path_buf();
+    assert!(
+        receipt_path.starts_with(temp.path().join("xdg-state/parley-vous")),
+        "receipt must relocate to XDG state when cwd matches a credential shape, got {}",
+        receipt_path.display()
+    );
+    assert_eq!(writer.end(0), 0);
+
+    let (stdout, stderr) = writer.into_sinks();
+    let stdout_records = schemas.validate_ndjson("stdout", stdout.as_str());
+    assert_eq!(
+        stdout_records[0]["paths"]["receipt"],
+        receipt_path.display().to_string(),
+        "advertised receipt path must point to the actual file on disk"
+    );
+    assert!(receipt_path.exists());
+    let stderr_records = schemas.validate_ndjson("stderr", stderr.as_str());
+    assert!(
+        stderr_records
+            .iter()
+            .any(|r| r["event"] == "warning" && r["code"] == "receipt.relocated")
+    );
+}

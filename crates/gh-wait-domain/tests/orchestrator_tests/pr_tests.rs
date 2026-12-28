@@ -646,9 +646,11 @@ fn expired_connection_after_clock_gap_reattaches_before_watchdog_tick() {
     let port = InteractivePrPort::new(
         vec![
             Ok(pr_snap(&[("ci", "PENDING")])),
+            Ok(pr_snap(&[("ci", "PENDING")])),
+            Ok(pr_snap(&[("ci", "PENDING")])),
             Ok(pr_snap(&[("ci", "SUCCESS")])),
         ],
-        vec![vec![Ok(Trigger::Attach)]],
+        vec![vec![Ok(Trigger::Attach)], vec![Ok(Trigger::Attach)]],
     );
     let mut sink = RecordingSink::default();
     let clock = FakeClock::new(1_700_000_000_000);
@@ -658,13 +660,24 @@ fn expired_connection_after_clock_gap_reattaches_before_watchdog_tick() {
     let report = {
         let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &NoopSignal));
         assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(port.stream_count(), 1);
 
         clock.jump_wall_clock(Duration::from_secs(6));
         port.stream(0).close();
 
+        // Recovery probe returns PENDING, so the wait must stay pending and
+        // open a second subscription rather than terminating on disconnect.
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(
+            port.stream_count(),
+            2,
+            "clock-gap disconnect with pending recovery probe must open a replacement subscription"
+        );
+
+        port.stream(1).push(Ok(Trigger::Event));
         match fut.as_mut().poll(&mut cx) {
             Poll::Ready(report) => report,
-            Poll::Pending => panic!("expected sleep-gap drop to reattach and recover"),
+            Poll::Pending => panic!("expected replacement stream event to settle wait_pr"),
         }
     };
 

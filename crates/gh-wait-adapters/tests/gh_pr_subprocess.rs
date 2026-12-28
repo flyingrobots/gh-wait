@@ -742,3 +742,58 @@ exec sleep 60
         "ambiguous multi-ID subscription delta must not delete foreign subscriptions"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn events_explicit_close_awaits_subscription_deletion_before_returning() {
+    let dir = TempDir::new().expect("temp dir");
+    let fake = write_fake_gh(
+        dir.path(),
+        &format!(
+            r#"
+if [ "$1" = "api" ]; then
+  case "$*" in
+    *"-X DELETE"*)
+      sleep 0.05
+      printf '%s\n' "$6" >> deleted.log
+      exit 0
+      ;;
+    *"/event-subscriptions"*)
+      if [ -f listen_started ]; then
+        printf '%s\n' '{{"subscriptions":[{{"id":"sub_explicit_close","resource_url":"{PR_URL}"}}]}}'
+      else
+        printf '%s\n' '{{"subscriptions":[]}}'
+      fi
+      exit 0
+      ;;
+  esac
+  exit 1
+fi
+: > listen_started
+printf 'Listening for events.\n' >&2
+exec sleep 60
+"#
+        ),
+    );
+
+    let adapter = GhPullRequestAdapter::with_executable(&fake).with_working_dir(dir.path());
+    let mut stream = adapter
+        .events(&checks_target())
+        .await
+        .expect("stream spawns");
+    {
+        let mut pinned = core::pin::Pin::new(&mut stream);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), next_event(&mut pinned))
+                .await
+                .expect("attach arrives"),
+            Some(Ok(Trigger::Attach))
+        );
+    }
+    // Explicit async shutdown must complete subscription deletion before returning,
+    // without requiring a separate `adapter.flush_cleanups().await` call.
+    stream.close().await;
+
+    let deleted = fs::read_to_string(dir.path().join("deleted.log"))
+        .expect("deleted.log must already exist right after stream.close().await");
+    assert_eq!(deleted.trim(), "/event-subscriptions/sub_explicit_close");
+}

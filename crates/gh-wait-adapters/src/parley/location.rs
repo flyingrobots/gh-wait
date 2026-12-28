@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use gh_wait_domain::ParleyDiagnostic;
 use serde::Serialize;
 
-use super::redact::SecretSet;
+use super::redact::{SecretSet, redact_secret_shapes};
 use super::sha256::sha256_hex;
 
 const FIX_IGNORE: &str =
@@ -70,7 +70,13 @@ pub(crate) fn state_base(env: &BTreeMap<String, String>, home: Option<&Path>) ->
             return Some(path.to_path_buf());
         }
     }
-    home.map(|base| base.join(".local").join("state"))
+    home.filter(|base| base.is_absolute())
+        .map(|base| base.join(".local").join("state"))
+}
+
+fn path_carries_secret(path: &Path, secrets: &SecretSet) -> bool {
+    let text = path.to_string_lossy();
+    secrets.carries_declared(&text) || redact_secret_shapes(&text).is_some()
 }
 
 /// Computes the per-repository XDG state receipt directory using the first 16
@@ -138,7 +144,7 @@ pub(crate) fn choose_location(
 
     let repo_carries_secret = [&repo_receipt, &repo_ignore, &repo_tmp]
         .iter()
-        .any(|path| secrets.carries_declared(&path.to_string_lossy()));
+        .any(|path| path_carries_secret(path, secrets));
 
     let warning = if repo_carries_secret {
         Some(relocated_warning(
@@ -164,7 +170,7 @@ pub(crate) fn choose_location(
         return Err(unwritable_failure(cwd));
     };
     let state_receipt = state_dir.join(format!("{run_id}.jsonl"));
-    if secrets.carries_declared(&state_receipt.to_string_lossy()) {
+    if path_carries_secret(&state_receipt, secrets) {
         return Err(LocationFailure {
             code: "startup.secret_in_path",
             problem: "every receipt location this writer can choose has a path carrying a declared secret value; no receipt path can be printed without disclosing it".to_owned(),

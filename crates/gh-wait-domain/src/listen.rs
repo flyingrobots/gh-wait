@@ -13,6 +13,8 @@
 //!   when the stream closes, or when cancellation fires, without ever dropping
 //!   the pinned [`TriggerStream`] mid-poll.
 
+use crate::clock::TimestampMs;
+use crate::ports::ClockPort;
 use crate::wait::{Decision, Outcome, PrSnapshot, PrTarget, PrWaitMode, decide, effective_checks};
 use core::future::{Future, poll_fn};
 use core::pin::{Pin, pin};
@@ -135,11 +137,81 @@ impl<'a, S, C> ListenConfig<'a, S, C> {
     }
 }
 
+/// Persistent startup-grace state shared between [`crate::orchestrator::wait_pr`]
+/// and [`listen_with_grace`] so settle reads, recovery probes, and delayed
+/// reattachments observe one single absolute deadline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NoSuccessGrace {
+pub(crate) enum NoSuccessGraceState {
     Armed,
-    Active,
+    Active { deadline: TimestampMs },
     Expired,
+}
+
+impl NoSuccessGraceState {
+    pub(crate) fn for_target(target: &PrTarget, grace_duration: Duration) -> Self {
+        if grace_duration.is_zero()
+            || !matches!(target.mode(), PrWaitMode::Checks { expect } if expect.is_empty())
+        {
+            Self::Expired
+        } else {
+            Self::Armed
+        }
+    }
+
+    pub(crate) fn is_active_or_armed_at(self, now: TimestampMs) -> bool {
+        match self {
+            Self::Armed => true,
+            Self::Active { deadline } => now < deadline,
+            Self::Expired => false,
+        }
+    }
+
+    pub(crate) fn remaining_at(self, now: TimestampMs) -> Option<Duration> {
+        match self {
+            Self::Active { deadline } => {
+                let rem_ms = deadline.as_millis().saturating_sub(now.as_millis());
+                let millis = u64::try_from(rem_ms).unwrap_or(0);
+                Some(Duration::from_millis(millis))
+            }
+            Self::Armed | Self::Expired => None,
+        }
+    }
+
+    pub(crate) fn evaluate(
+        &mut self,
+        target: &PrTarget,
+        snapshot: &PrSnapshot,
+        now: TimestampMs,
+        grace_duration: Duration,
+    ) -> Decision {
+        let decision = decide(target, snapshot);
+        match (decision, *self) {
+            (Decision::Terminal(Outcome::NoSuccess), Self::Armed) => {
+                let add_ms = i64::try_from(grace_duration.as_millis()).unwrap_or(i64::MAX);
+                let deadline = TimestampMs::new(now.as_millis().saturating_add(add_ms));
+                *self = Self::Active { deadline };
+                Decision::Waiting
+            }
+            (Decision::Terminal(Outcome::NoSuccess), Self::Active { deadline }) => {
+                if now < deadline {
+                    Decision::Waiting
+                } else {
+                    *self = Self::Expired;
+                    Decision::Terminal(Outcome::NoSuccess)
+                }
+            }
+            (Decision::Waiting, Self::Active { .. }) => {
+                if effective_checks(&snapshot.checks)
+                    .iter()
+                    .any(|check| check.state == "PENDING")
+                {
+                    *self = Self::Expired;
+                }
+                Decision::Waiting
+            }
+            (other, _) => other,
+        }
+    }
 }
 
 enum WaitRace {
@@ -190,37 +262,25 @@ where
     .await
 }
 
-fn evaluate_with_grace<S: SleepPort>(
-    target: &PrTarget,
-    snapshot: &PrSnapshot,
-    grace_state: &mut NoSuccessGrace,
-    mut grace_timer: Pin<&mut Option<S::SleepFuture>>,
-    sleep: &S,
-    grace_duration: Duration,
-) -> Decision {
-    let decision = decide(target, snapshot);
-    match (decision, *grace_state) {
-        (Decision::Terminal(Outcome::NoSuccess), NoSuccessGrace::Armed) => {
-            grace_timer.set(Some(sleep.sleep(grace_duration)));
-            *grace_state = NoSuccessGrace::Active;
-            Decision::Waiting
-        }
-        (Decision::Terminal(Outcome::NoSuccess), NoSuccessGrace::Active) => Decision::Waiting,
-        (Decision::Waiting, NoSuccessGrace::Active) => {
-            if effective_checks(&snapshot.checks)
-                .iter()
-                .any(|check| check.state == "PENDING")
+fn sync_grace_timer<C: ClockPort>(
+    grace_state: NoSuccessGraceState,
+    mut grace_timer: Pin<&mut Option<C::SleepFuture>>,
+    clock: &C,
+    now: TimestampMs,
+) {
+    match grace_state {
+        NoSuccessGraceState::Active { .. } => {
+            if grace_timer.is_none()
+                && let Some(remaining) = grace_state.remaining_at(now)
             {
-                grace_timer.set(None);
-                *grace_state = NoSuccessGrace::Expired;
+                grace_timer.set(Some(clock.sleep(remaining)));
             }
-            Decision::Waiting
         }
-        (Decision::Terminal(outcome), _) => {
-            grace_timer.set(None);
-            Decision::Terminal(outcome)
+        NoSuccessGraceState::Armed | NoSuccessGraceState::Expired => {
+            if grace_timer.is_some() {
+                grace_timer.set(None);
+            }
         }
-        (Decision::Waiting, _) => Decision::Waiting,
     }
 }
 
@@ -274,13 +334,9 @@ where
 {
     let mut events = pin!(events);
     let mut grace_timer = pin!(None::<S::SleepFuture>);
-    let mut grace_state = if config.no_success_grace.is_zero()
-        || !matches!(target.mode(), PrWaitMode::Checks { expect } if expect.is_empty())
-    {
-        NoSuccessGrace::Expired
-    } else {
-        NoSuccessGrace::Armed
-    };
+    let mut grace_active = false;
+    let mut grace_expired = config.no_success_grace.is_zero()
+        || !matches!(target.mode(), PrWaitMode::Checks { expect } if expect.is_empty());
     let mut settle_index = config.settle_delays.len();
 
     loop {
@@ -301,7 +357,8 @@ where
             WaitRace::Cancelled | WaitRace::Event(None) => return Ok(Outcome::Disconnected),
             WaitRace::GraceExpired => {
                 grace_timer.set(None);
-                grace_state = NoSuccessGrace::Expired;
+                grace_active = false;
+                grace_expired = true;
                 let snapshot = match race_read(read(), config.cancel).await {
                     ReadRace::Cancelled => return Ok(Outcome::Disconnected),
                     ReadRace::Ready(res) => res?,
@@ -317,10 +374,11 @@ where
                     ReadRace::Cancelled => return Ok(Outcome::Disconnected),
                     ReadRace::Ready(res) => res?,
                 };
-                if let Decision::Terminal(outcome) = evaluate_with_grace(
+                if let Decision::Terminal(outcome) = eval_stateless_grace(
                     target,
                     &snapshot,
-                    &mut grace_state,
+                    &mut grace_active,
+                    &mut grace_expired,
                     grace_timer.as_mut(),
                     config.sleep,
                     config.no_success_grace,
@@ -335,14 +393,139 @@ where
                     ReadRace::Ready(res) => res?,
                 };
                 report(&snapshot, why);
-                if let Decision::Terminal(outcome) = evaluate_with_grace(
+                if let Decision::Terminal(outcome) = eval_stateless_grace(
                     target,
                     &snapshot,
-                    &mut grace_state,
+                    &mut grace_active,
+                    &mut grace_expired,
                     grace_timer.as_mut(),
                     config.sleep,
                     config.no_success_grace,
                 ) {
+                    return Ok(outcome);
+                }
+                settle_index = next_settle_index(why, config.settle_delays.len());
+            }
+        }
+    }
+}
+
+fn eval_stateless_grace<S: SleepPort>(
+    target: &PrTarget,
+    snapshot: &PrSnapshot,
+    grace_active: &mut bool,
+    grace_expired: &mut bool,
+    mut grace_timer: Pin<&mut Option<S::SleepFuture>>,
+    sleep: &S,
+    grace_duration: Duration,
+) -> Decision {
+    match decide(target, snapshot) {
+        Decision::Terminal(Outcome::NoSuccess) if !*grace_expired => {
+            if !*grace_active {
+                grace_timer.set(Some(sleep.sleep(grace_duration)));
+                *grace_active = true;
+            }
+            Decision::Waiting
+        }
+        Decision::Waiting if *grace_active => {
+            if effective_checks(&snapshot.checks)
+                .iter()
+                .any(|check| check.state == "PENDING")
+            {
+                grace_timer.set(None);
+                *grace_active = false;
+                *grace_expired = true;
+            }
+            Decision::Waiting
+        }
+        Decision::Terminal(outcome) => {
+            grace_timer.set(None);
+            *grace_active = false;
+            Decision::Terminal(outcome)
+        }
+        Decision::Waiting => Decision::Waiting,
+    }
+}
+
+/// Orchestrator-facing listener sharing a persistent [`NoSuccessGraceState`]
+/// across settle reads, recovery probes, and delayed reattachments.
+pub(crate) async fn listen_with_grace<E, ReadFn, ReadFut, Err, ReportFn, C, Cancel>(
+    target: &PrTarget,
+    events: E,
+    mut read: ReadFn,
+    mut report: ReportFn,
+    grace_state: &mut NoSuccessGraceState,
+    config: ListenConfig<'_, C, Cancel>,
+) -> Result<Outcome, Err>
+where
+    E: TriggerStream,
+    ReadFn: FnMut() -> ReadFut,
+    ReadFut: Future<Output = Result<PrSnapshot, Err>>,
+    ReportFn: FnMut(&PrSnapshot, Trigger, Decision),
+    C: ClockPort,
+    Cancel: CancelSignal,
+{
+    let clock = config.sleep;
+    let cancel = config.cancel;
+    let grace_duration = config.no_success_grace;
+    let mut events = pin!(events);
+    let mut grace_timer = pin!(None::<C::SleepFuture>);
+    sync_grace_timer(*grace_state, grace_timer.as_mut(), clock, clock.now());
+    let mut settle_index = config.settle_delays.len();
+
+    loop {
+        if cancel.is_cancelled() {
+            return Ok(Outcome::Disconnected);
+        }
+
+        let settle_delay = config.settle_delays.get(settle_index).copied();
+        match race_with_timers(
+            events.as_mut(),
+            grace_timer.as_mut(),
+            clock,
+            cancel,
+            settle_delay,
+        )
+        .await
+        {
+            WaitRace::Cancelled | WaitRace::Event(None) => return Ok(Outcome::Disconnected),
+            WaitRace::GraceExpired => {
+                grace_timer.set(None);
+                *grace_state = NoSuccessGraceState::Expired;
+                let snapshot = match race_read(read(), cancel).await {
+                    ReadRace::Cancelled => return Ok(Outcome::Disconnected),
+                    ReadRace::Ready(res) => res?,
+                };
+                let decision = decide(target, &snapshot);
+                report(&snapshot, Trigger::Event, decision);
+                if let Decision::Terminal(outcome) = decision {
+                    return Ok(outcome);
+                }
+            }
+            WaitRace::Settle => {
+                settle_index = settle_index.saturating_add(1);
+                let snapshot = match race_read(read(), cancel).await {
+                    ReadRace::Cancelled => return Ok(Outcome::Disconnected),
+                    ReadRace::Ready(res) => res?,
+                };
+                let now = clock.now();
+                let decision = grace_state.evaluate(target, &snapshot, now, grace_duration);
+                sync_grace_timer(*grace_state, grace_timer.as_mut(), clock, now);
+                if let Decision::Terminal(outcome) = decision {
+                    report(&snapshot, Trigger::Event, decision);
+                    return Ok(outcome);
+                }
+            }
+            WaitRace::Event(Some(why)) => {
+                let snapshot = match race_read(read(), cancel).await {
+                    ReadRace::Cancelled => return Ok(Outcome::Disconnected),
+                    ReadRace::Ready(res) => res?,
+                };
+                let now = clock.now();
+                let decision = grace_state.evaluate(target, &snapshot, now, grace_duration);
+                sync_grace_timer(*grace_state, grace_timer.as_mut(), clock, now);
+                report(&snapshot, why, decision);
+                if let Decision::Terminal(outcome) = decision {
                     return Ok(outcome);
                 }
                 settle_index = next_settle_index(why, config.settle_delays.len());

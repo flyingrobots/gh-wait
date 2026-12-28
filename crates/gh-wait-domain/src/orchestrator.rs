@@ -17,7 +17,8 @@ use gh_wait_schema::{GhWaitSnapshotOutcome, GhWaitSnapshotTrigger};
 use crate::clock::{ClockAction, TimestampMs, clock_action};
 use crate::eta::{DEFAULT_MIN_SAMPLES, DurationHistory, build_waiting_for, compute_eta};
 use crate::listen::{
-    DEFAULT_NO_SUCCESS_GRACE, ListenConfig, NeverCancel, Trigger, TriggerStream, listen,
+    DEFAULT_NO_SUCCESS_GRACE, ListenConfig, NeverCancel, NoSuccessGraceState, Trigger,
+    TriggerStream, listen_with_grace,
 };
 use crate::orchestrator::race::{
     InterruptRace, IterationStop, RaceOutcome, deadline_timestamp, race_interrupt, race_iteration,
@@ -27,8 +28,8 @@ use crate::ports::{
     SignalPort, SnapshotPayload,
 };
 use crate::wait::{
-    Decision, Outcome, PrSnapshot, PrTarget, PrWaitMode, decide, effective_checks,
-    is_blocked_by_conflict, missing,
+    Decision, Outcome, PrSnapshot, PrTarget, decide, effective_checks, is_blocked_by_conflict,
+    missing,
 };
 
 pub use poll::{wait_commit, wait_run, wait_tag};
@@ -82,8 +83,7 @@ struct PrIterationState<'a, S> {
     last: &'a mut Option<PrSnapshot>,
     subscription_limit: &'a mut Option<String>,
     stream_unavailable: &'a mut bool,
-    no_success_grace_until: &'a mut Option<TimestampMs>,
-    no_success_grace_expired: &'a mut bool,
+    grace_state: &'a mut NoSuccessGraceState,
     ctx: &'a PrPublishContext<'a>,
 }
 
@@ -118,9 +118,7 @@ where
     let mut last: Option<PrSnapshot> = None;
     let mut subscription_limit: Option<String> = None;
     let mut stream_unavailable = false;
-    let mut no_success_grace_until: Option<TimestampMs> = None;
-    let mut no_success_grace_expired =
-        !matches!(target.mode(), PrWaitMode::Checks { expect } if expect.is_empty());
+    let mut grace_state = NoSuccessGraceState::for_target(target, DEFAULT_NO_SUCCESS_GRACE);
 
     let (history, pending_stop) = match race_iteration(
         port.history(target),
@@ -147,8 +145,7 @@ where
             last: &mut last,
             subscription_limit: &mut subscription_limit,
             stream_unavailable: &mut stream_unavailable,
-            no_success_grace_until: &mut no_success_grace_until,
-            no_success_grace_expired: &mut no_success_grace_expired,
+            grace_state: &mut grace_state,
             ctx: &ctx,
         };
         run_pr_loop(
@@ -165,10 +162,11 @@ where
 
     if interrupted || signals.is_interrupted() {
         result = Outcome::Interrupted;
-    } else if matches!(result, Outcome::Timeout | Outcome::Disconnected)
-        || (result == Outcome::Unavailable && stream_unavailable)
-    {
-        result = final_pr_read(target, port, signals, &mut last, result).await;
+    } else if matches!(result, Outcome::Timeout | Outcome::Disconnected) {
+        result = final_pr_read(target, port, signals, &mut last, result, false).await;
+    } else if result == Outcome::Unavailable && stream_unavailable {
+        let defer_no_success = grace_state.is_active_or_armed_at(clock.now());
+        result = final_pr_read(target, port, signals, &mut last, result, defer_no_success).await;
     }
 
     emit_pr_error(
@@ -280,55 +278,6 @@ fn handle_iteration_stop<C: ClockPort, Sig: SignalPort>(
     }
 }
 
-fn remaining_no_success_grace(
-    now: TimestampMs,
-    grace_until: Option<TimestampMs>,
-    grace_expired: bool,
-) -> Duration {
-    if grace_expired {
-        return Duration::ZERO;
-    }
-    match grace_until {
-        None => DEFAULT_NO_SUCCESS_GRACE,
-        Some(until) => {
-            let rem_ms = until.as_millis().saturating_sub(now.as_millis());
-            u64::try_from(rem_ms).map_or(Duration::ZERO, Duration::from_millis)
-        }
-    }
-}
-
-fn should_publish_waiting_with_grace(
-    target: &PrTarget,
-    snapshot: &PrSnapshot,
-    now: TimestampMs,
-    grace_until: &mut Option<TimestampMs>,
-    grace_expired: &mut bool,
-) -> bool {
-    match decide(target, snapshot) {
-        Decision::Waiting => {
-            if grace_until.is_some()
-                && effective_checks(&snapshot.checks)
-                    .iter()
-                    .any(|check| check.state == "PENDING")
-            {
-                *grace_expired = true;
-            }
-            true
-        }
-        Decision::Terminal(Outcome::NoSuccess) if !*grace_expired => {
-            let until = *grace_until
-                .get_or_insert_with(|| deadline_timestamp(now, DEFAULT_NO_SUCCESS_GRACE));
-            if now < until {
-                true
-            } else {
-                *grace_expired = true;
-                false
-            }
-        }
-        Decision::Terminal(_) => false,
-    }
-}
-
 async fn run_pr_iteration<S, P, C>(
     state: &mut PrIterationState<'_, S>,
     port: &P,
@@ -345,24 +294,15 @@ where
     if recovering {
         *state.last = None;
         if let Ok(snapshot) = port.read(target).await {
-            let now = clock.now();
-            let decision = decide(target, &snapshot);
+            let decision = state.grace_state.evaluate(
+                target,
+                &snapshot,
+                clock.now(),
+                DEFAULT_NO_SUCCESS_GRACE,
+            );
             *state.last = Some(snapshot);
-            match decision {
-                Decision::Terminal(Outcome::NoSuccess)
-                    if !remaining_no_success_grace(
-                        now,
-                        *state.no_success_grace_until,
-                        *state.no_success_grace_expired,
-                    )
-                    .is_zero() =>
-                {
-                    state
-                        .no_success_grace_until
-                        .get_or_insert_with(|| deadline_timestamp(now, DEFAULT_NO_SUCCESS_GRACE));
-                }
-                Decision::Terminal(observed) => return observed,
-                Decision::Waiting => {}
+            if let Decision::Terminal(observed) = decision {
+                return observed;
             }
         }
     }
@@ -376,11 +316,6 @@ where
         }
     };
 
-    let grace_budget = remaining_no_success_grace(
-        clock.now(),
-        *state.no_success_grace_until,
-        *state.no_success_grace_expired,
-    );
     let mut stream_error: Option<PortError> = None;
     let listen_outcome = {
         let mut pinned_stream = pin!(raw_stream);
@@ -388,31 +323,25 @@ where
             inner: pinned_stream.as_mut(),
             error_slot: &mut stream_error,
         };
-        listen(
+        listen_with_grace(
             target,
             wrapped,
             || port.read(target),
-            |snapshot, trigger| {
+            |snapshot, trigger, decision| {
                 *state.last = Some(snapshot.clone());
-                let now = clock.now();
-                if should_publish_waiting_with_grace(
-                    target,
-                    snapshot,
-                    now,
-                    state.no_success_grace_until,
-                    state.no_success_grace_expired,
-                ) {
+                if decision == Decision::Waiting {
                     publish_pr_snapshot(
                         state.sink,
                         state.ctx,
                         Some(snapshot),
-                        now.as_millis(),
+                        clock.now().as_millis(),
                         GhWaitSnapshotOutcome::Waiting,
                         trigger.as_snapshot_trigger(),
                     );
                 }
             },
-            ListenConfig::new(clock, &NeverCancel).with_no_success_grace(grace_budget),
+            state.grace_state,
+            ListenConfig::new(clock, &NeverCancel).with_no_success_grace(DEFAULT_NO_SUCCESS_GRACE),
         )
         .await
     };
@@ -441,6 +370,7 @@ async fn final_pr_read<P, Sig>(
     signals: &Sig,
     last: &mut Option<PrSnapshot>,
     fallback: Outcome,
+    defer_no_success: bool,
 ) -> Outcome
 where
     P: PullRequestPort,
@@ -451,6 +381,7 @@ where
         InterruptRace::Interrupted => Outcome::Interrupted,
         InterruptRace::Completed(Ok(snapshot)) => {
             let outcome = match decide(target, &snapshot) {
+                Decision::Terminal(Outcome::NoSuccess) if defer_no_success => fallback,
                 Decision::Terminal(observed) => observed,
                 Decision::Waiting => fallback,
             };

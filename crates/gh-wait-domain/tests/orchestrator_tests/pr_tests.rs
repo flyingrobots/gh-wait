@@ -1047,6 +1047,22 @@ fn issue_33_neutral_only_waits_during_grace_window_and_passes_when_ci_registers(
                 ("OtherBot", "SKIPPED"),
                 ("ci", "PENDING"),
             ])),
+            // Bounded post-event settle reads at +2s, +5s, +10s still see ci PENDING.
+            Ok(pr_snap(&[
+                ("CodeRabbit", "NEUTRAL"),
+                ("OtherBot", "SKIPPED"),
+                ("ci", "PENDING"),
+            ])),
+            Ok(pr_snap(&[
+                ("CodeRabbit", "NEUTRAL"),
+                ("OtherBot", "SKIPPED"),
+                ("ci", "PENDING"),
+            ])),
+            Ok(pr_snap(&[
+                ("CodeRabbit", "NEUTRAL"),
+                ("OtherBot", "SKIPPED"),
+                ("ci", "PENDING"),
+            ])),
             Ok(pr_snap(&[
                 ("CodeRabbit", "NEUTRAL"),
                 ("OtherBot", "SKIPPED"),
@@ -1065,20 +1081,36 @@ fn issue_33_neutral_only_waits_during_grace_window_and_passes_when_ci_registers(
         // Initial read sees only NEUTRAL -> must stay Waiting during grace window.
         assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
         assert_eq!(port.read_count(), 1);
+        assert_eq!(port.stream_count(), 1);
 
-        // Another neutral/skipped bot arrives at t=10s -> still waiting inside grace window.
-        clock.advance(Duration::from_secs(10));
+        // Advance 10s in 1s watchdog ticks (no sleep-gap reattach) -> second neutral bot arrives.
+        for _ in 0..10 {
+            clock.advance(Duration::from_secs(1));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        }
+        assert_eq!(port.stream_count(), 1);
+        assert!(!port.stream(0).was_dropped());
         port.stream(0).push(Ok(Trigger::Event));
         assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
         assert_eq!(port.read_count(), 2);
+        assert_eq!(port.stream_count(), 1);
 
-        // Actions registers at t=15s -> stays pending, then completes with SUCCESS.
-        clock.advance(Duration::from_secs(5));
+        // Actions registers at t=11s (before 2s settle timer fires) -> cancels grace, stays pending.
+        clock.advance(Duration::from_secs(1));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
         port.stream(0).push(Ok(Trigger::Event));
         assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
         assert_eq!(port.read_count(), 3);
+        assert_eq!(port.stream_count(), 1);
 
-        clock.advance(Duration::from_secs(40));
+        // Advance past 30s in 1s ticks while ci is pending -> must not prematurely terminate.
+        for _ in 0..25 {
+            clock.advance(Duration::from_secs(1));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        }
+        assert_eq!(port.stream_count(), 1);
+        assert!(!port.stream(0).was_dropped());
+
         port.stream(0).push(Ok(Trigger::Event));
         match fut.as_mut().poll(&mut cx) {
             Poll::Ready(report) => report,
@@ -1158,4 +1190,192 @@ fn issue_33_explicit_expect_still_exits_no_success_immediately() {
     assert_eq!(report.outcome, Outcome::NoSuccess);
     assert_eq!(report.exit_code, 1);
     assert_eq!(port.read_count(), 1);
+}
+
+#[test]
+fn issue_33_settle_read_and_delayed_reattach_preserve_absolute_grace_deadline() {
+    let port = InteractivePrPort::new(
+        vec![
+            Ok(pr_snap(&[])),                          // t=0 attach: empty
+            Ok(pr_snap(&[])), // t=1 event: still empty -> arms [2s, 5s, 10s] settle
+            Ok(pr_snap(&[("CodeRabbit", "NEUTRAL")])), // t=3 settle #1: first neutral -> deadline=t+33s
+            Ok(pr_snap(&[("CodeRabbit", "NEUTRAL")])), // t=8 settle #2: neutral -> deadline STILL t+33s
+            Ok(pr_snap(&[("CodeRabbit", "NEUTRAL")])), // t=10 recovery probe -> still active
+            Ok(pr_snap(&[("CodeRabbit", "NEUTRAL")])), // t=15 delayed attach on stream 1 -> deadline STILL t=33s
+            Ok(pr_snap(&[("CodeRabbit", "NEUTRAL")])), // t=33 grace expiry -> NoSuccess!
+        ],
+        vec![vec![Ok(Trigger::Attach)], vec![]],
+    );
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let signals = FakeSignalPort::default();
+    let target = checks_target(120, None);
+    let mut cx = noop_cx();
+
+    let report = {
+        let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &signals));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending); // t=0 attach
+
+        clock.advance(Duration::from_secs(1));
+        port.stream(0).push(Ok(Trigger::Event));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending); // t=1 event (empty)
+
+        // Advance to t=3 -> settle read #1 sees first NEUTRAL, setting absolute deadline at t=33s.
+        clock.advance(Duration::from_secs(1));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        clock.advance(Duration::from_secs(1));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(port.read_count(), 3);
+
+        // Advance to t=10s (settle read #2 fires at t=8s) and trigger SIGCONT reattach.
+        for _ in 0..7 {
+            clock.advance(Duration::from_secs(1));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        }
+        assert_eq!(port.read_count(), 4);
+        signals.trigger_resume();
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(port.stream_count(), 2);
+        assert_eq!(port.read_count(), 5);
+
+        // Delay stream 1 Attach by 5s (until t=15s).
+        for _ in 0..5 {
+            clock.advance(Duration::from_secs(1));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        }
+        port.stream(1).push(Ok(Trigger::Attach));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(port.read_count(), 6);
+
+        // Advance 17s (to t=32s) -> still pending; at t=33s (1s later) -> MUST expire!
+        for _ in 0..17 {
+            clock.advance(Duration::from_secs(1));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        }
+        clock.advance(Duration::from_secs(1));
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(report) => report,
+            Poll::Pending => panic!("expected grace to expire at original t=33s deadline"),
+        }
+    };
+
+    assert_eq!(report.outcome, Outcome::NoSuccess);
+    assert_eq!(report.exit_code, 1);
+    assert_eq!(port.read_count(), 7);
+}
+
+#[test]
+fn issue_33_recovery_probe_pending_expires_active_grace() {
+    let port = InteractivePrPort::new(
+        vec![
+            Ok(pr_snap(&[("CodeRabbit", "NEUTRAL")])), // t=0 attach: arms grace until t=30s
+            Ok(pr_snap(&[("CodeRabbit", "NEUTRAL"), ("ci", "PENDING")])), // t=5 recovery probe: PENDING -> expires grace!
+            Ok(pr_snap(&[("CodeRabbit", "NEUTRAL"), ("ci", "SKIPPED")])), // t=5 stream 1 attach -> immediate NoSuccess!
+        ],
+        vec![vec![Ok(Trigger::Attach)], vec![Ok(Trigger::Attach)]],
+    );
+    let mut sink = RecordingSink::default();
+    let clock = FakeClock::new(1_700_000_000_000);
+    let signals = FakeSignalPort::default();
+    let target = checks_target(120, None);
+    let mut cx = noop_cx();
+
+    let report = {
+        let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &signals));
+        assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+
+        for _ in 0..5 {
+            clock.advance(Duration::from_secs(1));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+        }
+        signals.trigger_resume();
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(report) => report,
+            Poll::Pending => {
+                panic!("expected immediate NoSuccess once recovery probe expired grace")
+            }
+        }
+    };
+
+    assert_eq!(report.outcome, Outcome::NoSuccess);
+    assert_eq!(report.exit_code, 1);
+    assert_eq!(port.read_count(), 3);
+}
+
+#[test]
+fn issue_33_and_34_stream_unavailable_during_active_grace_keeps_unavailable_exit_2() {
+    let mut cx = noop_cx();
+
+    // (a) Inside active grace window (t=5s < 30s): final read still sees only NEUTRAL -> keep Unavailable (exit 2).
+    {
+        let port = InteractivePrPort::new(
+            vec![
+                Ok(pr_snap(&[("CodeRabbit", "NEUTRAL")])),
+                Ok(pr_snap(&[("CodeRabbit", "NEUTRAL")])),
+            ],
+            vec![vec![Ok(Trigger::Attach)]],
+        );
+        let mut sink = RecordingSink::default();
+        let clock = FakeClock::new(1_700_000_000_000);
+        let target = checks_target(120, None);
+
+        let report = {
+            let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &NoopSignal));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+
+            for _ in 0..5 {
+                clock.advance(Duration::from_secs(1));
+                assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+            }
+            port.stream(0)
+                .push(Err(PortError::unavailable("stream broke during grace")));
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(report) => report,
+                Poll::Pending => panic!("expected unavailable fallback during active grace"),
+            }
+        };
+
+        assert_eq!(report.outcome, Outcome::Unavailable);
+        assert_eq!(report.exit_code, 2);
+        assert_eq!(port.read_count(), 2);
+        assert_eq!(sink.errors.len(), 1);
+        assert_eq!(sink.errors[0].code, "github.unavailable");
+    }
+
+    // (b) After grace already expired (e.g., CI ran PENDING then skipped) and stream dies -> final read resolves NoSuccess (exit 1).
+    {
+        let port = InteractivePrPort::new(
+            vec![
+                Ok(pr_snap(&[("CodeRabbit", "NEUTRAL")])),
+                Ok(pr_snap(&[("CodeRabbit", "NEUTRAL"), ("ci", "PENDING")])),
+                Ok(pr_snap(&[("CodeRabbit", "NEUTRAL"), ("ci", "SKIPPED")])),
+            ],
+            vec![vec![Ok(Trigger::Attach)]],
+        );
+        let mut sink = RecordingSink::default();
+        let clock = FakeClock::new(1_700_000_000_000);
+        let target = checks_target(120, None);
+
+        let report = {
+            let mut fut = pin!(wait_pr(&mut sink, &target, &port, &clock, &NoopSignal));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+
+            clock.advance(Duration::from_secs(1));
+            port.stream(0).push(Ok(Trigger::Event));
+            assert_eq!(fut.as_mut().poll(&mut cx), Poll::Pending);
+
+            port.stream(0).push(Err(PortError::unavailable(
+                "stream broke after grace expired",
+            )));
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(report) => report,
+                Poll::Pending => panic!("expected NoSuccess once grace expired"),
+            }
+        };
+
+        assert_eq!(report.outcome, Outcome::NoSuccess);
+        assert_eq!(report.exit_code, 1);
+        assert_eq!(port.read_count(), 3);
+        assert_eq!(sink.errors, Vec::new());
+    }
 }

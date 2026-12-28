@@ -2,8 +2,8 @@
 #![allow(dead_code, non_camel_case_types)]
 
 pub const TOOL: &str = "gh-wait";
-pub const VERSION: &str = "0.1.0";
-pub const FINGERPRINT: &str = "b3403b03fcfdf939ee74d9d04a82479d2df225854ddfec413b1e2c907acb82af";
+pub const VERSION: &str = "0.2.0";
+pub const FINGERPRINT: &str = "6a64c5680ebf1b672e7041d8d070da8848c1c5bc99eae63c8f7cad1a2a37822b";
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -441,7 +441,7 @@ pub fn result_schema(
     ::std::option::Option::None
 }
 
-const USAGE_ROOT: &str = "gh-wait 0.1.0\nWait for GitHub pull request checks or reviews, or view saved wait history\n\nUsage: gh-wait <command>\n\nCommands:\n  checks\n  commit\n  review\n  run\n  tag\n  view\n\nControls:\n  -h, --help\n  --version\n";
+const USAGE_ROOT: &str = "gh-wait 0.2.0\nWait for GitHub pull request checks or reviews, or view saved wait history\n\nUsage: gh-wait <command>\n\nCommands:\n  checks\n  commit\n  review\n  run\n  tag\n  view\n\nControls:\n  -h, --help\n  --version\n";
 
 pub fn render_usage(command: ::std::option::Option<&str>) -> &'static str {
     match command {

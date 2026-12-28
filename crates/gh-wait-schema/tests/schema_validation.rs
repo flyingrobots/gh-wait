@@ -326,7 +326,9 @@ fn parse_cli_handles_help_and_version_controls() {
 
     assert_eq!(
         parse_cli(&argv(&["--version"])),
-        Ok(CliAction::Version { version: "0.1.0" })
+        Ok(CliAction::Version {
+            version: env!("CARGO_PKG_VERSION")
+        })
     );
 }
 

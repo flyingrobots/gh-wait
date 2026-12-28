@@ -1,16 +1,16 @@
 ---
-title: Multi-registry release readiness report (v0.1.0 candidate)
+title: Multi-registry release readiness report (v0.2.0 candidate)
 summary: Verified lock-step release identity, multi-registry dependency order, dry-run gates, provenance, and partial-release forward recovery across crates.io, npm, JSR, and GitHub Releases.
 type: reference
 created: 2026-12-21T21:49:00Z
-updated: 2026-12-28T06:46:00-08:00
+updated: 2026-12-28T11:30:00-08:00
 visibility: public
 authors:
   - James Ross
   - Antigravity
 ---
 
-# Multi-registry release readiness (`0.1.0` candidate)
+# Multi-registry release readiness (`0.2.0` candidate)
 
 No packages, crates, or tags are published automatically on `main`. Live publication remains gated on an explicit `refs/tags/v*` release tag and the `release` GitHub Environment approval gate, while branch `workflow_dispatch` runs remain credentialless and dry-run-only.
 
@@ -20,7 +20,7 @@ Table 1 records the lock-step version invariants enforced before any release art
 
 | Invariant | Enforcement mechanism |
 | --- | --- |
-| Lock-step version (`0.1.0`) | Verified across `package.json`, all three `packages/*/package.json`, all three `packages/*/jsr.json`, `Cargo.toml` (`[workspace.package]` and `[workspace.dependencies]`), and `Cargo.lock` by `bun run versions:check`. |
+| Lock-step version (`0.2.0`) | Verified across `package.json`, all three `packages/*/package.json`, all three `packages/*/jsr.json`, `Cargo.toml` (`[workspace.package]` and `[workspace.dependencies]`), and `Cargo.lock` by `bun run versions:check`. |
 | Tag verification gate | `.github/workflows/publish.yml` runs `bun run versions:check` and `bun run scripts/versions.ts --check-tag "${RELEASE_TAG}"` inside `verify-version` before any build or publish job starts, failing fast with zero side effects on any mismatch. |
 | Private workspace root | `gh-wait-monorepo` declares `"private": true` and is never packed or published. |
 
@@ -67,7 +67,7 @@ Keep local checks green before pushing so CI confirms parity on the first pass.
 2. Bump every manifest across Cargo, npm, and JSR in lock-step using the runnable commands in Listing 1.
 
 ```sh
-NEXT_VERSION="${NEXT_VERSION:?set NEXT_VERSION to the successor semver, e.g. 0.1.1}"
+NEXT_VERSION="${NEXT_VERSION:?set NEXT_VERSION to the successor semver, e.g. 0.2.1}"
 
 bun run versions:set "$NEXT_VERSION"
 bun run versions:check
@@ -80,11 +80,11 @@ _Listing 1. Runnable lock-step version bump and verification for forward recover
 > [!WARNING]
 > Deprecating on npm or yanking on `crates.io` mutates public registry metadata for the specified version and cannot unpublish already-downloaded packages. Requires publish permissions for `@flyingrobots` on npm and crate owner permissions on `crates.io`. Run these commands only for packages that actually landed in the incomplete cohort, verify target names first, and confirm the successor version is live before issuing advisories.
 
-4. Issue orphan advisories for only the packages that landed in the incomplete `0.1.0` cohort using the illustrative commands in Listing 2, and record the superseded version in the GitHub Release notes and JSR advisory.
+4. Issue orphan advisories for only the packages that landed in the incomplete `0.2.0` cohort using the illustrative commands in Listing 2, and record the superseded version in the GitHub Release notes and JSR advisory.
 
 ```sh
-BAD_VERSION="0.1.0"
-GOOD_VERSION="0.1.1"
+BAD_VERSION="0.2.0"
+GOOD_VERSION="0.2.1"
 NPM_PKG="${NPM_PKG:?set NPM_PKG to the published package name, e.g. @flyingrobots/gh-wait-schema}"
 CRATE_NAME="${CRATE_NAME:?set CRATE_NAME to the published crate name, e.g. gh-wait-schema}"
 
@@ -94,4 +94,4 @@ cargo yank --version "$BAD_VERSION" "$CRATE_NAME"
 
 _Listing 2. Illustrative orphan-advisory commands for a partial release. Substitute only the packages and crates that succeeded in the incomplete run._
 
-For a post-publish defect, apply the same forward-patch procedure: ship `v0.1.1` across all channels and deprecate or yank the defective `0.1.0` artifacts with a clear pointer to `0.1.1`.
+For a post-publish defect, apply the same forward-patch procedure: ship `v0.2.1` across all channels and deprecate or yank the defective `0.2.0` artifacts with a clear pointer to `0.2.1`.

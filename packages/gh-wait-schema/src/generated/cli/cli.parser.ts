@@ -2,10 +2,10 @@
 
 import type { CliAction, CliArgs, CliDiagnostic, ParseResult } from "./cli.types.ts";
 
-const TOOL_VERSION = "0.1.0";
+const TOOL_VERSION = "0.2.0";
 
 const USAGE_BY_NODE = new Map<string, string>([
-  ["", "gh-wait 0.1.0\nWait for GitHub pull request checks or reviews, or view saved wait history\n\nUsage: gh-wait <command>\n\nCommands:\n  checks\n  commit\n  review\n  run\n  tag\n  view\n\nControls:\n  -h, --help\n  --version\n"],
+  ["", "gh-wait 0.2.0\nWait for GitHub pull request checks or reviews, or view saved wait history\n\nUsage: gh-wait <command>\n\nCommands:\n  checks\n  commit\n  review\n  run\n  tag\n  view\n\nControls:\n  -h, --help\n  --version\n"],
   ["checks", "gh-wait checks\nWait for all reported checks, and for each --expect NAME to report\nWait for all reported checks, and for each --expect NAME to report.\n\nUsage: gh-wait checks [OPTIONS] <url>\n\nArguments:\n  url: String (single, required)\n\nOptions:\n  --expect <String[]>\n  --head <String> [required]\n  --timeout <Int> [default: 1800]\n\nControls:\n  -h, --help\n"],
   ["commit", "gh-wait commit\nWait for all check-runs on a commit to complete\nWait for all check-runs on a commit to complete.\n\nUsage: gh-wait commit [OPTIONS] <repo>\n\nArguments:\n  repo: String (single, required)\n\nOptions:\n  --interval <Int> [default: 30]\n  --sha <String> [required]\n  --timeout <Int> [default: 1800]\n\nControls:\n  -h, --help\n"],
   ["review", "gh-wait review\nWait for a submitted review on this commit\nWait for a submitted review on this commit.\n\nUsage: gh-wait review [OPTIONS] <url>\n\nArguments:\n  url: String (single, required)\n\nOptions:\n  --by <String> [required]\n  --head <String> [required]\n  --timeout <Int> [default: 1800]\n\nControls:\n  -h, --help\n"],

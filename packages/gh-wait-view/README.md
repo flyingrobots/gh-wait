@@ -1,14 +1,16 @@
 # @flyingrobots/gh-wait-view
 
-Read-only terminal UI for inspecting Parley-vous `gh-wait` history alongside a Taskalisk task DAG. Works completely offline.
+Thin Node.js and TypeScript compatibility layer for `gh-wait-view`, delegating execution to the native Rust `gh-wait-view` TUI binary and re-exporting typed contracts from `@flyingrobots/gh-wait-schema`. Works completely offline.
 
 ## Prerequisites
 
 - **Node.js `>=22`** (native ESM; Bun and `gh` are **not** required)
+- **Native `gh-wait-view` binary** installed via `cargo install gh-wait-view` (or pointed to via `GH_WAIT_VIEW_BIN`)
 
 ## Install
 
 ```sh
+cargo install gh-wait-view
 npm install -g @flyingrobots/gh-wait-view
 ```
 
@@ -18,24 +20,17 @@ Verify the installed CLI from any empty directory:
 gh-wait-view --help
 ```
 
-## Self-Contained First Run
+## Binary resolution
 
-Run from any empty directory with no repository checkout files:
+The Node shim locates the native `gh-wait-view` executable in order:
 
-```sh
-demo=$(mktemp -d)
-mkdir -p "$demo/history"
-cat >"$demo/history/2026-12-21.jsonl" <<'EOF'
-{"event":"run","t":1797887027000,"seq":0,"run":"01DEMO00000000000000000001","tool":"gh-wait","v":"0.1.0","_schema":{"id":"parley-vous.run.bootstrap","version":"1.0.0"}}
-{"event":"result","t":1797887032000,"seq":1,"run":"01DEMO00000000000000000001","outcome":"passed","trigger":"stop","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pr":"https://github.com/example/widgets/pull/7","count":1,"pending":0,"_schema":{"id":"gh-wait.snapshot","version":"1.1.0"}}
-{"event":"end","t":1797887032001,"seq":2,"run":"01DEMO00000000000000000001","status":0,"_schema":{"id":"parley-vous.end","version":"1.0.0"}}
-EOF
-gh-wait-view --history "$demo/history"
-```
+1. `GH_WAIT_VIEW_BIN` environment variable (explicit override)
+2. Platform optional package (`@flyingrobots/gh-wait-view-<platform>-<arch>`) when installed
+3. Native `gh-wait-view` binary on `PATH` (skipping the Node shim itself)
 
-Press `q` to exit the viewer.
+Signals (`SIGINT`, `SIGTERM`, `SIGCONT`) are forwarded directly to the native child process.
 
 ## Documentation
 
 - [Viewer reference & controls](https://github.com/flyingrobots/gh-wait/blob/v0.1.0/docs/topics/viewer/README.md)
-- [Source checkout & standalone `install.sh`](https://github.com/flyingrobots/gh-wait/blob/v0.1.0/docs/topics/install/README.md)
+- [npm & JSR distribution contract](https://github.com/flyingrobots/gh-wait/blob/v0.1.0/docs/topics/npm-distribution/README.md)

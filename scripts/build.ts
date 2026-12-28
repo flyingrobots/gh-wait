@@ -9,6 +9,7 @@ import {
   chmodSync,
   copyFileSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -42,65 +43,22 @@ function buildSchema(): void {
   copyLicense(pkgDir);
 }
 
-function buildGhWait(): void {
-  const pkgDir = "packages/gh-wait";
+function buildCompatShim(pkgDir: string): void {
   const distDir = join(ROOT, pkgDir, "dist");
   rmSync(distDir, { recursive: true, force: true });
-  // parley-vous/write and @flyingrobots/secret-shapes are bundled into
-  // dist/main.js so @flyingrobots/gh-wait has zero github: or unpublished
-  // runtime dependencies when published to npm.
-  run(
-    "bun",
-    [
-      "build",
-      join(pkgDir, "src/main.ts"),
-      "--outdir",
-      join(pkgDir, "dist"),
-      "--target",
-      "node",
-      "--format",
-      "esm",
-      "--external",
-      "@flyingrobots/gh-wait-schema",
-      "--external",
-      "zod",
-    ],
-    ROOT,
-  );
+  run("bunx", ["tsc", "-p", "tsconfig.build.json"], join(ROOT, pkgDir));
+  renameSync(join(distDir, "bin.js"), join(distDir, "main.js"));
+  rmSync(join(distDir, "bin.d.ts"), { force: true });
   normalizeNodeShebang(join(distDir, "main.js"));
   copyLicense(pkgDir);
 }
 
+function buildGhWait(): void {
+  buildCompatShim("packages/gh-wait");
+}
+
 function buildGhWaitView(): void {
-  const pkgDir = "packages/gh-wait-view";
-  const distDir = join(ROOT, pkgDir, "dist");
-  rmSync(distDir, { recursive: true, force: true });
-  run(
-    "bun",
-    [
-      "build",
-      join(pkgDir, "src/main.ts"),
-      "--outdir",
-      join(pkgDir, "dist"),
-      "--target",
-      "node",
-      "--format",
-      "esm",
-      "--external",
-      "@flyingrobots/gh-wait-schema",
-      "--external",
-      "@flyingrobots/bijou",
-      "--external",
-      "@flyingrobots/bijou-node",
-      "--external",
-      "@flyingrobots/bijou-tui",
-      "--external",
-      "zod",
-    ],
-    ROOT,
-  );
-  normalizeNodeShebang(join(distDir, "main.js"));
-  copyLicense(pkgDir);
+  buildCompatShim("packages/gh-wait-view");
 }
 
 const BUILDERS: Record<string, () => void> = {

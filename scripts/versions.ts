@@ -14,7 +14,11 @@ export const PACKAGES = [
   "packages/gh-wait-view",
 ] as const;
 
-export const JSR_MANIFESTS = ["packages/gh-wait-schema/jsr.json"] as const;
+export const JSR_MANIFESTS = [
+  "packages/gh-wait-schema/jsr.json",
+  "packages/gh-wait/jsr.json",
+  "packages/gh-wait-view/jsr.json",
+] as const;
 
 export const CARGO_MANIFEST = "Cargo.toml" as const;
 

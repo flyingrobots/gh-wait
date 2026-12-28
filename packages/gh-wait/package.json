@@ -15,6 +15,14 @@
   "engines": {
     "node": ">=22"
   },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
   "bin": {
     "gh-wait": "./dist/main.js"
   },
@@ -27,7 +35,6 @@
     "build": "bun run ../../scripts/build.ts gh-wait"
   },
   "dependencies": {
-    "@flyingrobots/gh-wait-schema": "0.1.0",
-    "zod": "4"
+    "@flyingrobots/gh-wait-schema": "0.1.0"
   }
 }

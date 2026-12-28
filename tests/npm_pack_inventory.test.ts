@@ -28,6 +28,10 @@ function packDryRunFiles(absPkgDir: string): string[] {
 const EXPECTED_GH_WAIT_FILES = [
   "LICENSE",
   "README.md",
+  "dist/index.d.ts",
+  "dist/index.js",
+  "dist/launcher.d.ts",
+  "dist/launcher.js",
   "dist/main.js",
   "package.json",
 ];
@@ -35,6 +39,10 @@ const EXPECTED_GH_WAIT_FILES = [
 const EXPECTED_GH_WAIT_VIEW_FILES = [
   "LICENSE",
   "README.md",
+  "dist/index.d.ts",
+  "dist/index.js",
+  "dist/launcher.d.ts",
+  "dist/launcher.js",
   "dist/main.js",
   "package.json",
 ];

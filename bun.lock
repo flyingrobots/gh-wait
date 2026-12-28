@@ -5,6 +5,9 @@
     "": {
       "name": "gh-wait",
       "devDependencies": {
+        "@flyingrobots/bijou": "7.2.0",
+        "@flyingrobots/bijou-node": "7.2.0",
+        "@flyingrobots/bijou-tui": "7.2.0",
         "@flyingrobots/gh-wait-schema": "0.1.0",
         "@flyingrobots/secret-shapes": "0.1.0",
         "@types/bun": "^1.3.0",
@@ -24,7 +27,6 @@
       },
       "dependencies": {
         "@flyingrobots/gh-wait-schema": "0.1.0",
-        "zod": "4",
       },
     },
     "packages/gh-wait-schema": {
@@ -38,11 +40,7 @@
         "gh-wait-view": "./dist/main.js",
       },
       "dependencies": {
-        "@flyingrobots/bijou": "7.2.0",
-        "@flyingrobots/bijou-node": "7.2.0",
-        "@flyingrobots/bijou-tui": "7.2.0",
         "@flyingrobots/gh-wait-schema": "0.1.0",
-        "zod": "4",
       },
     },
   },

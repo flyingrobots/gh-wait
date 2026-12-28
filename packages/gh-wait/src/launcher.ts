@@ -1,0 +1,277 @@
+import {
+  spawn,
+  type ChildProcess,
+  type SpawnOptions,
+  type StdioOptions,
+} from "node:child_process";
+import {
+  accessSync,
+  constants as fsConstants,
+  existsSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { constants as osConstants } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** Environment variable that overrides the native `gh-wait` binary path. */
+export const GH_WAIT_BIN_ENV: "GH_WAIT_BIN" = "GH_WAIT_BIN";
+
+/** Exit status emitted when the native `gh-wait` binary cannot be located. */
+export const MISSING_BINARY_EXIT_CODE: 3 = 3;
+
+/** Optional platform package names searched for prebuilt native binaries. */
+export const PLATFORM_PACKAGES: Readonly<Record<string, string>> = {
+  "darwin-arm64": "@flyingrobots/gh-wait-darwin-arm64",
+  "darwin-x64": "@flyingrobots/gh-wait-darwin-x64",
+  "linux-arm64": "@flyingrobots/gh-wait-linux-arm64",
+  "linux-x64": "@flyingrobots/gh-wait-linux-x64",
+};
+
+/** Options controlling how the native `gh-wait` executable is located. */
+export interface BinaryResolutionOptions {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+  readonly platform?: string | undefined;
+  readonly arch?: string | undefined;
+  readonly currentScriptPath?: string | undefined;
+}
+
+/** Resolved native binary path and the source that provided it. */
+export interface ResolvedBinary {
+  readonly path: string;
+  readonly source: "env" | "platform-package" | "path";
+}
+
+/** Options for spawning the native `gh-wait` process. */
+export interface SpawnGhWaitOptions extends BinaryResolutionOptions {
+  readonly cwd?: string | undefined;
+  readonly stdio?: StdioOptions | undefined;
+}
+
+/** Options for running `gh-wait` to completion with POSIX signal forwarding. */
+export interface RunGhWaitOptions extends SpawnGhWaitOptions {}
+
+/** Error raised when no native `gh-wait` executable can be found. */
+export class BinaryNotFoundError extends Error {
+  readonly binaryName: string;
+  readonly platformKey: string;
+  readonly envVar: string;
+
+  constructor(message: string, platformKey: string) {
+    super(message);
+    this.name = "BinaryNotFoundError";
+    this.binaryName = "gh-wait";
+    this.platformKey = platformKey;
+    this.envVar = GH_WAIT_BIN_ENV;
+  }
+}
+
+const FORWARDED_SIGNALS: readonly ("SIGINT" | "SIGTERM" | "SIGCONT")[] = [
+  "SIGINT",
+  "SIGTERM",
+  "SIGCONT",
+];
+
+function isExecutableFile(filePath: string): boolean {
+  if (!existsSync(filePath)) {
+    return false;
+  }
+  try {
+    if (!statSync(filePath).isFile()) {
+      return false;
+    }
+    if (process.platform !== "win32") {
+      accessSync(filePath, fsConstants.X_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeRealpath(filePath: string | undefined): string | undefined {
+  if (!filePath) {
+    return undefined;
+  }
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveFromPlatformPackage(
+  platformKey: string,
+  binaryFile: string,
+): string | undefined {
+  const pkgName = PLATFORM_PACKAGES[platformKey];
+  if (!pkgName) {
+    return undefined;
+  }
+  try {
+    const req = createRequire(import.meta.url);
+    const candidate = req.resolve(`${pkgName}/bin/${binaryFile}`);
+    return isExecutableFile(candidate) ? candidate : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveFromPath(
+  pathValue: string | undefined,
+  binaryFile: string,
+  excludedRealPaths: ReadonlySet<string>,
+): string | undefined {
+  if (!pathValue) {
+    return undefined;
+  }
+  for (const dir of pathValue.split(delimiter)) {
+    if (!dir) {
+      continue;
+    }
+    const candidate = join(dir, binaryFile);
+    if (!isExecutableFile(candidate)) {
+      continue;
+    }
+    const real = safeRealpath(candidate);
+    if (real && excludedRealPaths.has(real)) {
+      continue;
+    }
+    return candidate;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves the native Rust `gh-wait` executable from `GH_WAIT_BIN`, an
+ * installed platform optional package, or `PATH` (skipping this JS shim).
+ */
+export function resolveGhWaitBinary(
+  options: BinaryResolutionOptions = {},
+): ResolvedBinary {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
+  const platformKey = `${platform}-${arch}`;
+  const binaryFile = platform === "win32" ? "gh-wait.exe" : "gh-wait";
+
+  const rawOverride = env[GH_WAIT_BIN_ENV]?.trim();
+  if (rawOverride) {
+    const overridePath = resolve(rawOverride);
+    if (!isExecutableFile(overridePath)) {
+      throw new BinaryNotFoundError(
+        `${GH_WAIT_BIN_ENV}=${rawOverride} does not point to an executable gh-wait binary.\n` +
+          "Install the native Rust binary with:\n" +
+          "  cargo install gh-wait\n" +
+          `Or set ${GH_WAIT_BIN_ENV} to a valid gh-wait executable.`,
+        platformKey,
+      );
+    }
+    return { path: overridePath, source: "env" };
+  }
+
+  const fromPackage = resolveFromPlatformPackage(platformKey, binaryFile);
+  if (fromPackage) {
+    return { path: fromPackage, source: "platform-package" };
+  }
+
+  const excluded = new Set<string>();
+  const moduleReal = safeRealpath(fileURLToPath(import.meta.url));
+  if (moduleReal) {
+    excluded.add(moduleReal);
+  }
+  const scriptReal = safeRealpath(options.currentScriptPath ?? process.argv[1]);
+  if (scriptReal) {
+    excluded.add(scriptReal);
+  }
+
+  const fromPath = resolveFromPath(env["PATH"], binaryFile, excluded);
+  if (fromPath) {
+    return { path: fromPath, source: "path" };
+  }
+
+  throw new BinaryNotFoundError(
+    `Could not locate the native \`gh-wait\` binary for ${platformKey}.\n` +
+      "Install the native Rust binary with:\n" +
+      "  cargo install gh-wait\n" +
+      `Or set ${GH_WAIT_BIN_ENV} to an existing \`gh-wait\` executable.`,
+    platformKey,
+  );
+}
+
+/** Spawns the resolved native Rust `gh-wait` binary with the given arguments. */
+export function spawnGhWait(
+  args: readonly string[],
+  options: SpawnGhWaitOptions = {},
+): ChildProcess {
+  const resolved = resolveGhWaitBinary(options);
+  const spawnOptions: SpawnOptions = {
+    stdio: options.stdio ?? "inherit",
+    env: options.env ?? process.env,
+    ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+  };
+  return spawn(resolved.path, [...args], spawnOptions);
+}
+
+function exitCodeForSignal(signal: string): number {
+  const signalTable = osConstants.signals as Readonly<
+    Record<string, number | undefined>
+  >;
+  const num = signalTable[signal];
+  return typeof num === "number" ? 128 + num : 1;
+}
+
+/**
+ * Runs the native Rust `gh-wait` binary to completion, forwarding `SIGINT`,
+ * `SIGTERM`, and `SIGCONT` from the Node wrapper to the child process.
+ */
+export function runGhWait(
+  args: readonly string[] = process.argv.slice(2),
+  options: RunGhWaitOptions = {},
+): Promise<number> {
+  const child = spawnGhWait(args, options);
+  return new Promise<number>((resolveCode, rejectError) => {
+    const handlers = new Map<"SIGINT" | "SIGTERM" | "SIGCONT", () => void>();
+
+    const cleanup = (): void => {
+      for (const [sig, handler] of handlers) {
+        process.off(sig, handler);
+      }
+      handlers.clear();
+    };
+
+    for (const sig of FORWARDED_SIGNALS) {
+      const handler = (): void => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill(sig);
+          } catch {
+            // Ignore race if child exited right before signal delivery.
+          }
+        }
+      };
+      handlers.set(sig, handler);
+      process.on(sig, handler);
+    }
+
+    child.once("error", (err: Error) => {
+      cleanup();
+      rejectError(err);
+    });
+
+    child.once("close", (code: number | null, signal: string | null) => {
+      cleanup();
+      if (typeof code === "number") {
+        resolveCode(code);
+        return;
+      }
+      if (signal) {
+        resolveCode(exitCodeForSignal(signal));
+        return;
+      }
+      resolveCode(1);
+    });
+  });
+}

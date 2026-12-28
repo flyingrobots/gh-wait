@@ -1,15 +1,17 @@
 # @flyingrobots/gh-wait
 
-Event-driven CLI that waits for GitHub pull request checks or reviews on one pinned commit SHA without polling while idle.
+Thin Node.js and TypeScript compatibility layer for `gh-wait`, delegating execution to the native Rust `gh-wait` binary and re-exporting typed contracts from `@flyingrobots/gh-wait-schema`.
 
 ## Prerequisites
 
 - **Node.js `>=22`** (native ESM; Bun is **not** required)
+- **Native `gh-wait` binary** installed via `cargo install gh-wait` (or pointed to via `GH_WAIT_BIN`)
 - **GitHub CLI (`gh`)** authenticated (`gh auth status`) with `gh event listen` support
 
 ## Install
 
 ```sh
+cargo install gh-wait
 npm install -g @flyingrobots/gh-wait
 ```
 
@@ -19,29 +21,30 @@ Verify the installed CLI from any empty directory:
 gh-wait --help
 ```
 
-## Usage
+## Binary resolution
 
-Wait for all checks (and specific named checks that may register late) on a pinned commit:
+The Node shim locates the native `gh-wait` executable in order:
 
-```sh
-gh-wait checks https://github.com/OWNER/REPO/pull/123 \
-  --head 0123456789abcdef0123456789abcdef01234567 \
-  --expect "CI gate" \
-  --timeout 1800
+1. `GH_WAIT_BIN` environment variable (explicit override)
+2. Platform optional package (`@flyingrobots/gh-wait-<platform>-<arch>`) when installed
+3. Native `gh-wait` binary on `PATH` (skipping the Node shim itself)
+
+Signals (`SIGINT`, `SIGTERM`, `SIGCONT`) are forwarded directly to the native child process so cleanup and sleep-recovery behave identically to invoking the Rust binary directly.
+
+## Programmatic usage
+
+```ts
+import {
+  SNAPSHOT_SCHEMA_REF,
+  resolveGhWaitBinary,
+  runGhWait,
+} from "@flyingrobots/gh-wait";
+
+const binary = resolveGhWaitBinary();
+const exitCode = await runGhWait(["--help"]);
 ```
-
-Wait for a submitted review from one account on that commit:
-
-```sh
-gh-wait review https://github.com/OWNER/REPO/pull/123 \
-  --head 0123456789abcdef0123456789abcdef01234567 \
-  --by "reviewer-login" \
-  --timeout 1800
-```
-
-Output is schema-validated NDJSON (`gh-wait.snapshot@1.1.0`) by default; add `--human` for compact terminal summaries with ETA.
 
 ## Documentation
 
 - [Waiter command reference & exit codes](https://github.com/flyingrobots/gh-wait/blob/v0.1.0/docs/topics/waiter/README.md)
-- [Source checkout & standalone `install.sh`](https://github.com/flyingrobots/gh-wait/blob/v0.1.0/docs/topics/install/README.md)
+- [npm & JSR distribution contract](https://github.com/flyingrobots/gh-wait/blob/v0.1.0/docs/topics/npm-distribution/README.md)

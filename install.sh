@@ -221,6 +221,13 @@ for name in "${BINARIES[@]}"; do
     die "refusing --prefix $PREFIX at the link path $BIN_DIR/$name"
   fi
 done
+RESOLVED_CARGO_TARGET_DIR=""
+if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+  RESOLVED_CARGO_TARGET_DIR="$(canonicalize "$CARGO_TARGET_DIR")"
+  if [[ "$RESOLVED_CARGO_TARGET_DIR" == "$PREFIX" || "$RESOLVED_CARGO_TARGET_DIR" == "$PREFIX/"* || "$PREFIX" == "$RESOLVED_CARGO_TARGET_DIR/"* ]]; then
+    die "refusing CARGO_TARGET_DIR $RESOLVED_CARGO_TARGET_DIR that overlaps --prefix $PREFIX"
+  fi
+fi
 
 # A directory can be created when it exists and is writable, or when its
 # nearest existing ancestor is a writable directory.
@@ -434,8 +441,8 @@ trap 'exit 143' TERM
 # out of panic locations and strip symbols so installed binaries never embed
 # checkout paths.
 BUILD="$STAGE/.build"
-if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
-  BUILD_TARGET_DIR="$(canonicalize "$CARGO_TARGET_DIR")"
+if [[ -n "$RESOLVED_CARGO_TARGET_DIR" ]]; then
+  BUILD_TARGET_DIR="$RESOLVED_CARGO_TARGET_DIR"
 else
   BUILD_TARGET_DIR="$BUILD"
 fi
@@ -458,7 +465,7 @@ fi
 
 BUILD_TARGET="${CARGO_BUILD_TARGET:-}"
 if [[ -z "$BUILD_TARGET" ]]; then
-  BUILD_TARGET="$(rustc -vV 2>/dev/null | awk '/^host: / { print $2 }')"
+  BUILD_TARGET="$(cd "$REPO_DIR" && rustc -vV 2>/dev/null | awk '/^host: / { print $2 }')"
 fi
 [[ -n "$BUILD_TARGET" ]] || die "could not determine Rust host target via rustc -vV"
 

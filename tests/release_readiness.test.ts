@@ -357,6 +357,7 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
   test("tag verification fails fast on mismatched tags or drifted Cargo.toml / jsr.json manifests", () => {
     const dir = copyReleaseManifests();
     try {
+      setLockstep(dir, "0.1.0");
       expect(checkTagMatch(dir, "v0.1.0")).toEqual([]);
 
       const mismatch = checkTagMatch(dir, "v0.1.1");
@@ -423,10 +424,15 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
       ).toBe(true);
       setLockstep(dir, "0.1.0");
 
-      // CLI --check-tag exits 0 on match and 1 on mismatch.
+      // CLI --check-tag exits 0 on the real checkout's current lock-step version and 1 on mismatch.
+      const currentVersion = (
+        JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
+          version: string;
+        }
+      ).version;
       const okRes = spawnSync(
         "bun",
-        ["run", "scripts/versions.ts", "--check-tag", "v0.1.0"],
+        ["run", "scripts/versions.ts", "--check-tag", `v${currentVersion}`],
         { cwd: ROOT, encoding: "utf8" },
       );
       expect(okRes.status).toBe(0);

@@ -58,11 +58,13 @@ function cargoCommand(): { cmd: string; prefix: string[] } {
   return { cmd: "cargo", prefix: [] };
 }
 
+let builtRustBinaries = false;
+
 function ensureRustBinaries(): { ghWaitBin: string; ghWaitViewBin: string } {
-  const targetDir = process.env.CARGO_TARGET_DIR ?? join(ROOT, "target");
+  const targetDir = resolve(ROOT, process.env.CARGO_TARGET_DIR ?? "target");
   const ghWaitBin = join(targetDir, "debug", "gh-wait");
   const ghWaitViewBin = join(targetDir, "debug", "gh-wait-view");
-  if (!existsSync(ghWaitBin) || !existsSync(ghWaitViewBin)) {
+  if (!builtRustBinaries) {
     const { cmd, prefix } = cargoCommand();
     runOrThrow(
       cmd,
@@ -76,7 +78,9 @@ function ensureRustBinaries(): { ghWaitBin: string; ghWaitViewBin: string } {
         "--locked",
       ],
       ROOT,
+      { ...process.env, CARGO_TARGET_DIR: targetDir },
     );
+    builtRustBinaries = true;
   }
   return { ghWaitBin, ghWaitViewBin };
 }
@@ -582,7 +586,48 @@ describe("isolated npm consumer installation on Node 22+ (#21, #54)", () => {
           currentScriptPath: join(localBin, "gh-wait-view"),
         }),
       ).toThrow(ViewBinaryNotFoundError);
+
+      // Explicit GH_WAIT_BIN / GH_WAIT_VIEW_BIN overrides must also reject shims to prevent recursion.
+      expect(() =>
+        resolveGhWaitBinary({
+          env: { GH_WAIT_BIN: join(globalBin, "gh-wait"), PATH: "" },
+          currentScriptPath: join(localBin, "gh-wait"),
+        }),
+      ).toThrow(BinaryNotFoundError);
+      expect(() =>
+        resolveGhWaitViewBinary({
+          env: { GH_WAIT_VIEW_BIN: join(globalBin, "gh-wait-view"), PATH: "" },
+          currentScriptPath: join(localBin, "gh-wait-view"),
+        }),
+      ).toThrow(ViewBinaryNotFoundError);
     } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  test("preserves empty PATH components as the current directory (#54)", async () => {
+    const { resolveGhWaitBinary } =
+      await import("../packages/gh-wait/src/launcher.ts");
+    const { resolveGhWaitViewBinary } =
+      await import("../packages/gh-wait-view/src/launcher.ts");
+
+    const work = mkdtempSync(join(tmpdir(), "gh-wait-empty-path-"));
+    const prevCwd = process.cwd();
+    try {
+      for (const binName of ["gh-wait", "gh-wait-view"]) {
+        const exe = join(work, binName);
+        writeFileSync(exe, "#!/bin/sh\nexit 0\n", "utf8");
+        chmodSync(exe, 0o755);
+      }
+      process.chdir(work);
+      expect(resolveGhWaitBinary({ env: { PATH: ":" } }).path).toBe(
+        resolve(process.cwd(), "gh-wait"),
+      );
+      expect(resolveGhWaitViewBinary({ env: { PATH: ":" } }).path).toBe(
+        resolve(process.cwd(), "gh-wait-view"),
+      );
+    } finally {
+      process.chdir(prevCwd);
       rmSync(work, { recursive: true, force: true });
     }
   });

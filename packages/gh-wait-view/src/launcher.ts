@@ -161,14 +161,11 @@ function resolveFromPath(
   binaryFile: string,
   excludedRealPaths: ReadonlySet<string>,
 ): string | undefined {
-  if (!pathValue) {
+  if (pathValue === undefined) {
     return undefined;
   }
   for (const dir of pathValue.split(delimiter)) {
-    if (!dir) {
-      continue;
-    }
-    const candidate = resolve(dir, binaryFile);
+    const candidate = resolve(dir || ".", binaryFile);
     if (!isExecutableFile(candidate)) {
       continue;
     }
@@ -197,15 +194,30 @@ export function resolveGhWaitViewBinary(
   const platformKey = `${platform}-${arch}`;
   const binaryFile = platform === "win32" ? "gh-wait-view.exe" : "gh-wait-view";
 
+  const excluded = new Set<string>();
+  const moduleReal = safeRealpath(fileURLToPath(import.meta.url));
+  if (moduleReal) {
+    excluded.add(moduleReal);
+  }
+  const scriptReal = safeRealpath(options.currentScriptPath ?? process.argv[1]);
+  if (scriptReal) {
+    excluded.add(scriptReal);
+  }
+
   const rawOverride = env[GH_WAIT_VIEW_BIN_ENV]?.trim();
   if (rawOverride) {
     const overridePath = resolve(rawOverride);
-    if (!isExecutableFile(overridePath)) {
+    const overrideReal = safeRealpath(overridePath);
+    if (
+      !isExecutableFile(overridePath) ||
+      (overrideReal && excluded.has(overrideReal)) ||
+      isCompatibilityShim(overrideReal ?? overridePath)
+    ) {
       throw new BinaryNotFoundError(
-        `${GH_WAIT_VIEW_BIN_ENV}=${rawOverride} does not point to an executable gh-wait-view binary.\n` +
+        `${GH_WAIT_VIEW_BIN_ENV}=${rawOverride} does not point to a native gh-wait-view binary.\n` +
           "Install the native Rust binary with:\n" +
           "  cargo install gh-wait-view\n" +
-          `Or set ${GH_WAIT_VIEW_BIN_ENV} to a valid gh-wait-view executable.`,
+          `Or set ${GH_WAIT_VIEW_BIN_ENV} to a valid native gh-wait-view executable.`,
         platformKey,
       );
     }
@@ -215,16 +227,6 @@ export function resolveGhWaitViewBinary(
   const fromPackage = resolveFromPlatformPackage(platformKey, binaryFile);
   if (fromPackage) {
     return { path: fromPackage, source: "platform-package" };
-  }
-
-  const excluded = new Set<string>();
-  const moduleReal = safeRealpath(fileURLToPath(import.meta.url));
-  if (moduleReal) {
-    excluded.add(moduleReal);
-  }
-  const scriptReal = safeRealpath(options.currentScriptPath ?? process.argv[1]);
-  if (scriptReal) {
-    excluded.add(scriptReal);
   }
 
   const fromPath = resolveFromPath(env["PATH"], binaryFile, excluded);

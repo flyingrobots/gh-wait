@@ -9,6 +9,8 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -304,12 +306,77 @@ it("builds with cargo --release --locked from a lone checkout without touching i
 it("refuses to build when cargo is missing from PATH", () => {
   const s = sandbox();
   try {
+    const noCargoBin = join(s.root, "no-cargo-bin");
+    mkdirSync(noCargoBin);
+    for (const tool of [
+      "awk",
+      "basename",
+      "bash",
+      "cat",
+      "chmod",
+      "cp",
+      "date",
+      "dirname",
+      "env",
+      "find",
+      "git",
+      "grep",
+      "head",
+      "id",
+      "ln",
+      "ls",
+      "mkdir",
+      "mktemp",
+      "mv",
+      "pwd",
+      "readlink",
+      "rm",
+      "rmdir",
+      "sed",
+      "sh",
+      "sort",
+      "tail",
+      "tr",
+      "uname",
+    ]) {
+      const located = Bun.which(tool);
+      if (located) {
+        symlinkSync(located, join(noCargoBin, tool));
+      }
+    }
     const r = s.run(["--skill=none"], installer, {
-      PATH: "/usr/bin:/bin",
+      PATH: noCargoBin,
     });
     expect(r.status).toBe(1);
     expect(r.err).toContain("Rust/Cargo is required");
     expect(existsSync(s.prefix)).toBe(false);
+  } finally {
+    s.done();
+  }
+}, 120000);
+
+it("refuses CARGO_TARGET_DIR overlapping --prefix and resolves rustc -vV inside the checkout", () => {
+  const s = sandbox();
+  try {
+    const { tree } = committedCheckout(s);
+    const bad = s.run(["--skill=none"], join(tree, "install.sh"), {
+      CARGO_TARGET_DIR: join(s.prefix, "cache"),
+    });
+    expect(bad.status).toBe(1);
+    expect(bad.err).toContain("CARGO_TARGET_DIR");
+    expect(existsSync(s.prefix)).toBe(false);
+
+    const rustcCwdLog = join(s.root, "rustc-cwd.log");
+    fakeTool(s.fakebin, "rustc", [
+      "#!/bin/bash",
+      `pwd -P > "${rustcCwdLog}"`,
+      'echo "host: x86_64-unknown-linux-gnu"',
+    ]);
+    const ok = s.run(["--skill=none"], join(tree, "install.sh"), {
+      CARGO_TARGET_DIR: join(s.root, "external-target"),
+    });
+    expect(ok.status).toBe(0);
+    expect(readFileSync(rustcCwdLog, "utf8").trim()).toBe(realpathSync(tree));
   } finally {
     s.done();
   }

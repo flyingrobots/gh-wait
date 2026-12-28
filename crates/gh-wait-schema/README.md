@@ -3,7 +3,7 @@ title: gh-wait-schema crate
 summary: Reference for the pure Rust contract crate exposing Wesley-generated Parley-vous types, standalone CLI parser, and embedded Draft 2020-12 JSON Schema.
 type: reference
 created: 2026-12-28T04:00:00-08:00
-updated: 2026-12-28T06:00:00-08:00
+updated: 2026-12-28T06:52:00-08:00
 visibility: public
 authors:
   - James Ross
@@ -32,7 +32,7 @@ All downstream Rust crates consume these types as the single contract source of 
 
 ## Regeneration
 
-Never hand-edit files under `src/generated/`. Regenerate and verify all JSON Schema, TypeScript, and Rust outputs hermetically from the repository root with the runnable commands in Listing 1.
+Never hand-edit files under `src/generated/` or `schemas/`. Regenerate and verify all JSON Schema (including the `crates/gh-wait-schema/schemas/` mirror), TypeScript, and Rust outputs hermetically from the repository root with the runnable commands in Listing 1.
 
 ```sh
 bun run generate

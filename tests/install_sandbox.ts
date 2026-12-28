@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -54,9 +55,17 @@ export function sandbox() {
   const home = join(root, "home");
   const fakebin = join(root, "fakebin");
   const toolbin = join(root, "toolbin");
+  const cargoHome = join(root, "cargo-home");
   mkdirSync(home);
   mkdirSync(fakebin);
   mkdirSync(toolbin);
+  mkdirSync(cargoHome);
+  for (const cacheDir of ["registry", "git"]) {
+    const hostCache = join(hostCargoHome, cacheDir);
+    if (existsSync(hostCache)) {
+      symlinkSync(hostCache, join(cargoHome, cacheDir));
+    }
+  }
   symlinkSync(realCargo, join(toolbin, "cargo"));
   symlinkSync(realRustc, join(toolbin, "rustc"));
   if (realRustup) {
@@ -65,7 +74,7 @@ export function sandbox() {
   const env: Record<string, string> = {
     HOME: home,
     XDG_STATE_HOME: join(root, "state"),
-    CARGO_HOME: hostCargoHome,
+    CARGO_HOME: cargoHome,
     RUSTUP_HOME: hostRustupHome,
     CARGO_TARGET_DIR: sharedTargetDir(),
     PATH: [fakebin, toolbin, "/usr/bin", "/bin"].join(":"),

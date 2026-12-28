@@ -2,8 +2,8 @@
   "manifestVersion": "wesley.cli.rust.provenance/v1",
   "format": "wesley.cli.canon/v1",
   "profile": "cli/v1",
-  "canonFingerprint": "b3403b03fcfdf939ee74d9d04a82479d2df225854ddfec413b1e2c907acb82af",
-  "sourceDigest": "22b36fb0c6a6beb7de8858665e3cd4f3b64810e2d61a4947d35b442dc80549e2",
+  "canonFingerprint": "6a64c5680ebf1b672e7041d8d070da8848c1c5bc99eae63c8f7cad1a2a37822b",
+  "sourceDigest": "632c767cec20e37047de88145aa128738e6c387c54ca02e6dc1cee4927a3dc02",
   "emitter": {
     "name": "wesley-cli-rust",
     "version": "0.1.0-alpha.1"
@@ -14,7 +14,7 @@
   "outputs": [
     {
       "path": "cli.rs",
-      "sha256": "2281f6309e404e0981b9256cd632d74f93cd9c43684fcfee333163321ddf66d7",
+      "sha256": "d1b05e0769d1e55eb6d41f87c876c10b4863afecc5e597094a82fc7ef48a0775",
       "bytes": 125239
     }
   ]

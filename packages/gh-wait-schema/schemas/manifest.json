@@ -5,7 +5,7 @@
   },
   "cliSdl": {
     "path": "spec/gh-wait-cli.graphql",
-    "sha256": "22b36fb0c6a6beb7de8858665e3cd4f3b64810e2d61a4947d35b442dc80549e2"
+    "sha256": "632c767cec20e37047de88145aa128738e6c387c54ca02e6dc1cee4927a3dc02"
   },
   "dockerfile": {
     "path": "spec/generate/Dockerfile",
@@ -24,14 +24,14 @@
     "sha256": "734eaffa0b06b48e83696ece2f9e3ee5c03b5b82658811ef6da52f67afca32fe"
   },
   "cli": {
-    "packages/gh-wait-schema/src/generated/cli/cli.parser.ts": "6b79cb5586ff61ebcc37832c62c957ac2218616f9d8668012ee28428de5375ab",
-    "packages/gh-wait-schema/src/generated/cli/cli.provenance.json": "5174d29316925f794079298f624f2fdcffbb1b6eebc87591eab98a9f8bc6ea9e",
+    "packages/gh-wait-schema/src/generated/cli/cli.parser.ts": "f7229cfa98932714d73bca564aa5ed42147e8c3bf995a271942dd853fed23e12",
+    "packages/gh-wait-schema/src/generated/cli/cli.provenance.json": "e37e0519dc1f6029ac54586dfa82a4d0d7a0871c46fa9b0f679a922fdc6ce728",
     "packages/gh-wait-schema/src/generated/cli/cli.schemas.ts": "3bd9b90acb123c4e8ed2968fb889e84c88f9257f428d922d1b0d59b97fc79bb7",
     "packages/gh-wait-schema/src/generated/cli/cli.types.ts": "182178a94376821d3c419618add8d4f2519b1f3970e7f43b6cc5676c85978e75"
   },
   "rust": {
-    "crates/gh-wait-schema/src/generated/cli/cli.provenance.json": "f70b85c2ee0c151bbb81cb0284a0f4f4c22717a5b01a133c0a708eb81fd7f028",
-    "crates/gh-wait-schema/src/generated/cli/cli.rs": "2281f6309e404e0981b9256cd632d74f93cd9c43684fcfee333163321ddf66d7",
+    "crates/gh-wait-schema/src/generated/cli/cli.provenance.json": "01ff05c126c5178cbaaf363131047ae29ef90271e9eb7d9a372fc26a5906166a",
+    "crates/gh-wait-schema/src/generated/cli/cli.rs": "d1b05e0769d1e55eb6d41f87c876c10b4863afecc5e597094a82fc7ef48a0775",
     "crates/gh-wait-schema/src/generated/messages.rs": "68c7e503a01001ec4e9d5437a8ac88fa4f6c1eede5b37079daf97591503c71ca"
   }
 }

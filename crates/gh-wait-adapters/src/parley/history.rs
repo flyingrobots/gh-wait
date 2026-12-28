@@ -83,6 +83,11 @@ impl FileHistorySink {
     pub(crate) fn close(&mut self) {
         self.file = None;
     }
+
+    #[cfg(test)]
+    pub(crate) fn replace_file_for_test(&mut self, file: File) {
+        self.file = Some(file);
+    }
 }
 
 /// Computes the UTC daily segment filename (`YYYY-MM-DD.jsonl`) for `now_ms`.

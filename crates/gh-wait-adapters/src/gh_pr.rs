@@ -212,6 +212,11 @@ impl PullRequestPort for GhPullRequestAdapter {
     }
 
     async fn events(&self, target: &PrTarget) -> Result<Self::EventStream, PortError> {
+        // Ensure any prior stream's child reap and subscription cleanup have
+        // completed before snapshotting `/event-subscriptions` and spawning a
+        // replacement listener, so old teardown cannot delete the new stream's
+        // subscription.
+        self.flush_cleanups().await;
         let opts = EventStreamOptions {
             config: self.config.clone(),
             api_timeout: self.subscription_api_timeout,

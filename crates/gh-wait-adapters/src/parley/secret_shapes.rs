@@ -218,35 +218,56 @@ fn scan_pem_private_key(text: &str, out: &mut Vec<(usize, usize)>) {
 
 /// 7. `jwt`: `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])`
 fn scan_jwt(text: &str, out: &mut Vec<(usize, usize)>) {
+    let bytes = text.as_bytes();
+    // Cache `(seg1_run_end, validated_jwt_end)` for the current contiguous
+    // `is_url_char` run so repeated `"eyJ"` prefixes inside the same run never
+    // rescan the remainder of the string (preventing quadratic scanning on
+    // adversarial inputs such as `"-eyJ".repeat(n)`).
+    let mut cached_run_end = 0_usize;
+    let mut cached_jwt_end: Option<usize> = None;
+
     for (start, prefix) in text.match_indices("eyJ") {
         if !has_leading_word_boundary(text, start) {
             continue;
         }
-        let mut cursor = start.saturating_add(prefix.len());
-        let mut matched = true;
-        for part_idx in 0..3 {
-            let Some(tail) = text.get(cursor..) else {
-                matched = false;
-                break;
+        let body_start = start.saturating_add(prefix.len());
+        if body_start > cached_run_end {
+            let Some(tail) = text.get(body_start..) else {
+                continue;
             };
-            let len = count_while(tail, is_url_char);
-            if len < 10 {
-                matched = false;
-                break;
-            }
-            cursor = cursor.saturating_add(len);
-            if part_idx < 2 {
-                if text.as_bytes().get(cursor) != Some(&b'.') {
-                    matched = false;
-                    break;
-                }
-                cursor = cursor.saturating_add(1);
-            }
+            let run_end = body_start.saturating_add(count_while(tail, is_url_char));
+            cached_run_end = run_end;
+            cached_jwt_end = validate_jwt_tail(text, bytes, run_end);
         }
-        if matched && has_trailing_boundary(text, cursor, is_url_char) {
-            out.push((start, cursor));
+        let part1_len = cached_run_end.saturating_sub(body_start);
+        if part1_len >= 10
+            && let Some(jwt_end) = cached_jwt_end
+        {
+            out.push((start, jwt_end));
         }
     }
+}
+
+fn validate_jwt_tail(text: &str, bytes: &[u8], seg1_end: usize) -> Option<usize> {
+    if bytes.get(seg1_end) != Some(&b'.') {
+        return None;
+    }
+    let seg2_start = seg1_end.saturating_add(1);
+    let seg2_len = count_while(text.get(seg2_start..)?, is_url_char);
+    if seg2_len < 10 {
+        return None;
+    }
+    let dot2 = seg2_start.saturating_add(seg2_len);
+    if bytes.get(dot2) != Some(&b'.') {
+        return None;
+    }
+    let seg3_start = dot2.saturating_add(1);
+    let seg3_len = count_while(text.get(seg3_start..)?, is_url_char);
+    if seg3_len < 10 {
+        return None;
+    }
+    let end = seg3_start.saturating_add(seg3_len);
+    has_trailing_boundary(text, end, is_url_char).then_some(end)
 }
 
 /// 8. `http.bearer_token`: `\bBearer\s+[A-Za-z0-9._~+/=-]{20,}`

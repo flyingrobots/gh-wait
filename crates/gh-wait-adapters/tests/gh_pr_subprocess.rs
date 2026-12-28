@@ -611,3 +611,134 @@ exec sleep 60
     assert!(listen_args.contains("com.github.pull_request.review.submitted.v1"));
     assert!(!listen_args.contains("check_suite.status.changed.v1"));
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn replacement_event_stream_waits_for_prior_cleanup_before_subscribing() {
+    let dir = TempDir::new().expect("temp dir");
+    let fake = write_fake_gh(
+        dir.path(),
+        &format!(
+            r#"
+if [ "$1" = "api" ]; then
+  case "$*" in
+    *"-X DELETE"*)
+      printf '%s\n' "$6" >> deleted.log
+      exit 0
+      ;;
+    *"/event-subscriptions"*)
+      if [ -f stream2_started ]; then
+        printf '%s\n' '{{"subscriptions":[{{"id":"sub_stream2","resource_url":"{PR_URL}"}}]}}'
+      else
+        if [ -f stream1_started ]; then
+          sleep 0.15
+        fi
+        printf '%s\n' '{{"subscriptions":[]}}'
+      fi
+      exit 0
+      ;;
+  esac
+  exit 1
+fi
+if [ ! -f stream1_started ]; then
+  : > stream1_started
+  # Stream 1 hangs before printing "Listening for events." so it is dropped
+  # before capturing created IDs and falls back to teardown listing.
+  exec sleep 60
+fi
+: > stream2_started
+printf 'Listening for events.\n' >&2
+exec sleep 60
+"#
+        ),
+    );
+
+    let adapter = GhPullRequestAdapter::with_executable(&fake).with_working_dir(dir.path());
+    let stream1 = adapter
+        .events(&checks_target())
+        .await
+        .expect("stream1 spawns");
+    // Wait until stream1's child has started (so it enters its pre-attach hang)
+    // before dropping it and opening stream2.
+    let marker = dir.path().join("stream1_started");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while !marker.exists() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(marker.exists(), "stream1 child must have started");
+    drop(stream1);
+
+    let stream2 = adapter
+        .events(&checks_target())
+        .await
+        .expect("stream2 spawns");
+    {
+        let mut pinned = pin!(stream2);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), next_event(&mut pinned))
+                .await
+                .expect("stream2 attach arrives"),
+            Some(Ok(Trigger::Attach))
+        );
+    }
+    // While stream2 was still active (before its own drop), stream1's teardown
+    // must NOT have deleted sub_stream2.
+    let deleted_during_stream2 =
+        fs::read_to_string(dir.path().join("deleted.log")).unwrap_or_default();
+    assert!(
+        !deleted_during_stream2.contains("sub_stream2"),
+        "stream1 teardown must not delete replacement stream2's subscription while stream2 is active: {deleted_during_stream2:?}"
+    );
+    adapter.flush_cleanups().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn events_skips_deletion_when_multiple_subscriptions_appear_concurrently() {
+    let dir = TempDir::new().expect("temp dir");
+    let fake = write_fake_gh(
+        dir.path(),
+        &format!(
+            r#"
+if [ "$1" = "api" ]; then
+  case "$*" in
+    *"-X DELETE"*)
+      printf '%s\n' "$6" >> deleted.log
+      exit 0
+      ;;
+    *"/event-subscriptions"*)
+      if [ -f listed_once ]; then
+        printf '%s\n' '{{"subscriptions":[{{"id":"sub_existing","resource_url":"{PR_URL}"}},{{"id":"sub_ours","resource_url":"{PR_URL}"}},{{"id":"sub_foreign","resource_url":"{PR_URL}"}}]}}'
+      else
+        : > listed_once
+        printf '%s\n' '{{"subscriptions":[{{"id":"sub_existing","resource_url":"{PR_URL}"}}]}}'
+      fi
+      exit 0
+      ;;
+  esac
+  exit 1
+fi
+printf 'Listening for events.\n' >&2
+exec sleep 60
+"#
+        ),
+    );
+
+    let adapter = GhPullRequestAdapter::with_executable(&fake).with_working_dir(dir.path());
+    let stream = adapter
+        .events(&checks_target())
+        .await
+        .expect("stream spawns");
+    {
+        let mut pinned = pin!(stream);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), next_event(&mut pinned))
+                .await
+                .expect("attach arrives"),
+            Some(Ok(Trigger::Attach))
+        );
+    }
+    adapter.flush_cleanups().await;
+    assert!(
+        !dir.path().join("deleted.log").exists(),
+        "ambiguous multi-ID subscription delta must not delete foreign subscriptions"
+    );
+}

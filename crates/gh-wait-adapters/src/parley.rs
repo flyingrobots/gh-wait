@@ -531,6 +531,23 @@ impl<Out: LineSink, Err: LineSink> ParleyWriter<Out, Err> {
         );
     }
 
+    fn emit_stderr_only_warning(&mut self, diagnostic: &ParleyDiagnostic) {
+        let body = build_diagnostic_body(diagnostic, false);
+        self.emit_tool_or_writer_record(
+            "warning",
+            SCHEMA_WARNING,
+            &body,
+            EmitTargets {
+                stdout: false,
+                stderr: true,
+                receipt: false,
+            },
+            true,
+            &[],
+            false,
+        );
+    }
+
     fn emit_writer_step(&mut self, decision: &str, because: &str, detail: Option<Value>) {
         let mut body = Map::new();
         body.insert("decision".to_owned(), Value::String(decision.to_owned()));
@@ -622,8 +639,16 @@ impl<Out: LineSink, Err: LineSink> ParleyWriter<Out, Err> {
         }
 
         let unique_pointers: BTreeSet<String> = found.into_iter().collect();
-        for pointer in unique_pointers {
-            self.emit_redaction_event(seq, &pointer);
+        if !unique_pointers.is_empty() {
+            self.redacted_any = true;
+        }
+        // `parley-vous.redaction@1.0.0` requires `in >= 1`, and the receipt must
+        // begin with `receipt.head` (`seq: 1`). Bootstrap (`seq: 0`) is stdout-only
+        // and its redacted fields are recorded on `receipt.head` (`seq: 1`).
+        if seq >= 1 {
+            for pointer in unique_pointers {
+                self.emit_redaction_event(seq, &pointer);
+            }
         }
         Some(seq)
     }
@@ -810,18 +835,22 @@ impl<Out: LineSink, Err: LineSink> ParleyWriter<Out, Err> {
         };
         if let Some((path, dir, err_msg)) = append_failure {
             self.history = HistoryState::Failed;
-            if !self.is_ended() {
-                let warning = ParleyDiagnostic {
-                    code: "history.write_failed".to_owned(),
-                    problem: format!(
-                        "appending to the shared history stream at {path} failed: {err_msg}; the receipt is unaffected and the rest of this run is not in the stream"
-                    ),
-                    remedy: Some(format!(
-                        "free space or fix permissions on {dir}, or set {HISTORY_ENV}=off; the receipt is the record and the stream is a convenience"
-                    )),
-                    remedy_target: None,
-                    retryable: None,
-                };
+            let warning = ParleyDiagnostic {
+                code: "history.write_failed".to_owned(),
+                problem: format!(
+                    "appending to the shared history stream at {path} failed: {err_msg}; the receipt is unaffected and the rest of this run is not in the stream"
+                ),
+                remedy: Some(format!(
+                    "free space or fix permissions on {dir}, or set {HISTORY_ENV}=off; the receipt is the record and the stream is a convenience"
+                )),
+                remedy_target: None,
+                retryable: None,
+            };
+            if self.is_ended() {
+                // Never append records to the receipt after `end`, but still
+                // surface the history append warning on stderr per ADR-0001.
+                self.emit_stderr_only_warning(&warning);
+            } else {
                 self.emit_writer_warning(&warning);
             }
         }
@@ -1033,4 +1062,70 @@ fn detect_redaction_conflict(
         }
     }
     new_conflicts
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, File};
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn history_append_failure_during_end_emits_stderr_warning_without_writing_after_receipt_end() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let work = temp.path().join("work");
+        let hist_dir = temp.path().join("history");
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&hist_dir).unwrap();
+
+        let mut env = std::collections::BTreeMap::new();
+        env.insert(HISTORY_ENV.to_owned(), hist_dir.display().to_string());
+        let cfg = ParleyRunConfig::new(
+            vec!["gh-wait".to_owned(), "tag".to_owned()],
+            Some("tag".to_owned()),
+            json!({ "command": "tag" }),
+            &work,
+        )
+        .with_env(env)
+        .with_home(temp.path().join("home"))
+        .with_clock(|| 1_766_908_800_000);
+
+        let mut writer = ParleyWriter::start(cfg, BufferSink::new(), BufferSink::new()).unwrap();
+        let receipt_path = writer.receipt_path().to_path_buf();
+        let hist_path = writer.history_path().unwrap().to_path_buf();
+
+        // Replace the open history handle with a read-only File so appending
+        // the terminal `end` record fails deterministically with EBADF.
+        let ro_file = File::open(&hist_path).unwrap();
+        if let HistoryState::Active(ref mut sink) = writer.history {
+            sink.replace_file_for_test(ro_file);
+        }
+
+        assert_eq!(writer.end(0), 0);
+        let (_, stderr) = writer.into_sinks();
+        let stderr_lines: Vec<Value> = stderr
+            .as_str()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(
+            stderr_lines
+                .iter()
+                .any(|r| r["event"] == "warning" && r["code"] == "history.write_failed"),
+            "stderr must emit history.write_failed warning when end() history append fails: {stderr_lines:?}"
+        );
+
+        let receipt_lines: Vec<Value> = fs::read_to_string(&receipt_path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            receipt_lines.last().unwrap()["event"],
+            "end",
+            "receipt must not contain any records after `end`"
+        );
+    }
 }

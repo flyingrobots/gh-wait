@@ -525,3 +525,61 @@ fn wait_tag_handles_port_error_timeout_and_interrupt() {
     assert_eq!(int_report.outcome, Outcome::Interrupted);
     assert_eq!(int_report.exit_code, 130);
 }
+
+#[test]
+fn wait_run_and_wait_tag_prefer_ready_terminal_read_over_concurrent_deadline() {
+    struct ReadyClock;
+
+    impl gh_wait_domain::listen::SleepPort for ReadyClock {
+        type SleepFuture = core::future::Ready<()>;
+
+        fn sleep(&self, _duration: Duration) -> Self::SleepFuture {
+            core::future::ready(())
+        }
+    }
+
+    impl gh_wait_domain::ClockPort for ReadyClock {
+        fn now(&self) -> gh_wait_domain::clock::TimestampMs {
+            gh_wait_domain::clock::TimestampMs::new(1_700_000_000_000)
+        }
+    }
+
+    let run_port = ScriptedRunPort::new(vec![Ok(RunSnapshot {
+        status: "completed".to_owned(),
+        conclusion: Some("success".to_owned()),
+        head_sha: Some(HEAD.to_owned()),
+        workflow_name: None,
+    })]);
+    let mut run_sink = RecordingSink::default();
+    let run_report = poll_ready(wait_run(
+        &mut run_sink,
+        &run_target(1, 5),
+        &run_port,
+        &ReadyClock,
+        &NoopSignal,
+    ));
+    assert_eq!(
+        run_report.outcome,
+        Outcome::Passed,
+        "ready terminal run read must take precedence over concurrent deadline"
+    );
+    assert_eq!(run_report.exit_code, 0);
+
+    let tag_port = ScriptedTagPort::new(vec![Ok(Some(TagSnapshot {
+        sha: MOVED_HEAD.to_owned(),
+    }))]);
+    let mut tag_sink = RecordingSink::default();
+    let tag_report = poll_ready(wait_tag(
+        &mut tag_sink,
+        &tag_target(1, 5),
+        &tag_port,
+        &ReadyClock,
+        &NoopSignal,
+    ));
+    assert_eq!(
+        tag_report.outcome,
+        Outcome::Passed,
+        "ready terminal tag read must take precedence over concurrent deadline"
+    );
+    assert_eq!(tag_report.exit_code, 0);
+}

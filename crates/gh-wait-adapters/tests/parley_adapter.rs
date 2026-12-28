@@ -26,7 +26,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use gh_wait_adapters::parley::{
     BufferSink, DEFAULT_RETENTION_COUNT, HISTORY_DAYS_ENV, HISTORY_ENV, LineSink, ParleyWriter,
-    RunMode, is_valid_ulid,
+    RunMode, is_valid_ulid, redact_secret_shapes,
 };
 use gh_wait_domain::clock::TimestampMs;
 use gh_wait_domain::listen::SleepPort;
@@ -1040,13 +1040,13 @@ fn retention_detects_completed_receipt_when_tail_window_splits_multibyte_utf8() 
     };
     let needs_shift = !offset_lands_mid_utf8(filler_chars);
     body.push_str(middle_prefix);
-    if needs_shift {
-        // Shift parity by 1 ASCII byte in the decision field so the boundary
-        // splits an 'é' character.
-        body.push('x');
-    }
     for _ in 0..filler_chars {
         body.push('é');
+    }
+    if needs_shift {
+        // Append the parity-adjustment byte AFTER the 'é' filler so only the
+        // tail offset shifts, flipping its alignment against filler_start.
+        body.push('x');
     }
     body.push_str(middle_suffix);
     body.push('\n');
@@ -1259,5 +1259,218 @@ fn receipt_step_redaction_conflict_refuses_invalid_record_and_exits_4() {
     assert!(
         !history_records.iter().any(|r| r["event"] == "receipt.step"),
         "schema-invalid receipt.step must not be written to history"
+    );
+}
+
+#[test]
+fn bootstrap_redaction_events_are_deferred_until_after_receipt_head() {
+    let schemas = SchemaRegistry::load();
+    let temp = TempDir::new().unwrap();
+    let history_dir = temp.path().join("history");
+    fs::create_dir_all(temp.path().join("work")).unwrap();
+
+    // A GitHub-token-shaped session triggers Layer 2 credential-shape redaction
+    // during `emit_bootstrap()` (`seq: 0`) before `emit_head()` runs.
+    let cfg = base_config(temp.path(), Some(&history_dir))
+        .with_session("ghp_1234567890abcdef1234567890abcdef1234");
+
+    let mut writer =
+        ParleyWriter::start(cfg, BufferSink::new(), BufferSink::new()).expect("start must succeed");
+    let receipt_path = writer.receipt_path().to_path_buf();
+    assert_eq!(writer.end(0), 0);
+
+    let (stdout, stderr) = writer.into_sinks();
+    assert_eq!(stderr.as_str(), "");
+    let stdout_records = schemas.validate_ndjson("stdout", stdout.as_str());
+    assert_eq!(stdout_records[0]["session"], "[redacted]");
+    assert_eq!(stdout_records.last().unwrap()["redacted"], true);
+
+    let receipt_text = fs::read_to_string(&receipt_path).expect("receipt must exist");
+    let receipt_records = schemas.validate_ndjson("receipt", &receipt_text);
+    assert_eq!(
+        receipt_records[0]["event"], "receipt.head",
+        "receipt.head must always be the first line of the receipt, got: {receipt_records:?}"
+    );
+    assert_eq!(receipt_records[0]["seq"], 1);
+    assert!(
+        receipt_records
+            .iter()
+            .skip(1)
+            .any(|r| r["event"] == "redaction" && r["in"] == 1 && r["at"] == "/session"),
+        "schema-valid redaction record (`in >= 1`) must appear after receipt.head: {receipt_records:?}"
+    );
+}
+
+#[test]
+fn gitignore_negated_char_class_matches_case_sensitively_and_relocates_to_xdg() {
+    let schemas = SchemaRegistry::load();
+    let temp = TempDir::new().unwrap();
+    let work = temp.path().join("work");
+    fs::create_dir_all(work.join(".parley-vous")).unwrap();
+    // Under Git with core.ignorecase=false, `![!R]*` re-includes `receipts`
+    // because lowercase `'r'` is not `'R'`.
+    fs::write(work.join(".parley-vous/.gitignore"), "*\n![!R]*\n").unwrap();
+
+    let mut writer = ParleyWriter::start(
+        base_config(temp.path(), None),
+        BufferSink::new(),
+        BufferSink::new(),
+    )
+    .expect("must fall back to XDG state");
+    assert!(
+        writer
+            .receipt_path()
+            .starts_with(temp.path().join("xdg-state/parley-vous")),
+        "![!R]* re-includes receipts on case-sensitive Git and must trigger XDG relocation, got {}",
+        writer.receipt_path().display()
+    );
+    assert_eq!(writer.end(0), 0);
+
+    let (_, stderr) = writer.into_sinks();
+    let stderr_records = schemas.validate_ndjson("stderr", stderr.as_str());
+    assert!(
+        stderr_records
+            .iter()
+            .any(|r| r["event"] == "warning" && r["code"] == "receipt.relocated")
+    );
+}
+
+#[test]
+fn redacted_key_collision_preserves_both_values_without_overwriting() {
+    let schemas = SchemaRegistry::load();
+    let temp = TempDir::new().unwrap();
+    fs::create_dir_all(temp.path().join("work")).unwrap();
+
+    let mut cfg = base_config(temp.path(), None);
+    cfg.env.insert("GH_TOKEN".to_owned(), "SECRET".to_owned());
+
+    let mut writer =
+        ParleyWriter::start(cfg, BufferSink::new(), BufferSink::new()).expect("start must succeed");
+    let receipt_path = writer.receipt_path().to_path_buf();
+
+    writer.step(
+        "recorded collision detail",
+        "two keys both scrub to [redacted]",
+        Some(json!({ "SECRET": 1, "[redacted]": 2 })),
+    );
+    assert_eq!(writer.end(0), 0);
+
+    let receipt_records = schemas.validate_ndjson(
+        "receipt",
+        &fs::read_to_string(&receipt_path).expect("receipt must exist"),
+    );
+    let step = receipt_records
+        .iter()
+        .find(|r| r["event"] == "receipt.step")
+        .expect("receipt.step must be recorded");
+    let detail = step["detail"].as_object().expect("detail must be object");
+    assert_eq!(
+        detail.len(),
+        2,
+        "redacted key collision must preserve both entries without overwriting: {detail:?}"
+    );
+    assert_eq!(detail.get("[redacted]"), Some(&json!(2)));
+    assert!(
+        detail.values().any(|v| v == &json!(1)),
+        "value for redacted SECRET key must be preserved under a disambiguated key: {detail:?}"
+    );
+    assert!(!detail.contains_key("SECRET"));
+}
+
+#[test]
+fn retention_ignores_empty_stem_jsonl_sidecar_and_preserves_receipt_dir() {
+    let temp = TempDir::new().unwrap();
+    let parley_dir = temp.path().join("work/.parley-vous");
+    let receipt_dir = parley_dir.join("receipts");
+    fs::create_dir_all(&receipt_dir).unwrap();
+    fs::write(parley_dir.join(".gitignore"), "*\n").unwrap();
+
+    let now_secs = u64::try_from(FIXED_TIME_MS / 1_000).unwrap();
+    for idx in 1..=DEFAULT_RETENTION_COUNT {
+        let run_id = format!("01J0000000000000000000{idx:04}");
+        let mtime = now_secs - 200 + u64::try_from(idx).unwrap();
+        write_fake_receipt(&receipt_dir, &run_id, "gh-wait", true, mtime, false);
+    }
+    let other_path = write_fake_receipt(
+        &receipt_dir,
+        "01J00000000000000000OTHER9",
+        "other-tool",
+        true,
+        now_secs - 500,
+        false,
+    );
+
+    // Malicious/accidental `.jsonl` file (empty stem) as the oldest gh-wait receipt.
+    let dot_jsonl = receipt_dir.join(".jsonl");
+    let head = json!({
+        "event": "receipt.head",
+        "t": 1_766_900_000_000_i64,
+        "seq": 1,
+        "run": "01J00000000000000000EMPTY0",
+        "tool": "gh-wait",
+        "v": "0.1.0",
+        "argv": ["gh-wait"],
+        "resolved": {},
+        "inputs": [],
+        "_schema": { "id": "parley-vous.receipt.head", "version": "1.0.0" }
+    });
+    let end = json!({
+        "event": "end",
+        "t": 1_766_900_001_000_i64,
+        "seq": 2,
+        "run": "01J00000000000000000EMPTY0",
+        "status": 0,
+        "receipt": dot_jsonl.display().to_string(),
+        "redacted": false,
+        "_schema": { "id": "parley-vous.end", "version": "1.0.0" }
+    });
+    fs::write(&dot_jsonl, format!("{head}\n{end}\n")).unwrap();
+    let ts = UNIX_EPOCH + Duration::from_secs(now_secs - 1_000);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&dot_jsonl)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(ts))
+        .unwrap();
+
+    let mut writer = ParleyWriter::start(
+        base_config(temp.path(), None),
+        BufferSink::new(),
+        BufferSink::new(),
+    )
+    .unwrap();
+    let current_receipt = writer.receipt_path().to_path_buf();
+    assert_eq!(writer.end(0), 0);
+
+    assert!(
+        receipt_dir.is_dir(),
+        "receipt directory must never be deleted by empty sidecar stem"
+    );
+    assert!(
+        current_receipt.exists(),
+        "current run receipt must survive retention"
+    );
+    assert!(
+        other_path.exists(),
+        "other tool's receipt must survive retention"
+    );
+}
+
+#[test]
+fn jwt_secret_shape_scan_preserves_overlaps_and_scales_linearly() {
+    let overlapping = "eyJaaaaaaaaaa-eyJbbbbbbbbbb.cccccccccc.dddddddddd";
+    assert_eq!(
+        redact_secret_shapes(overlapping).as_deref(),
+        Some("[redacted]")
+    );
+
+    let adversarial = "-eyJ".repeat(16_000);
+    let started = std::time::Instant::now();
+    let scanned = redact_secret_shapes(&adversarial);
+    let elapsed = started.elapsed();
+    assert_eq!(scanned, None);
+    assert!(
+        elapsed < Duration::from_millis(250),
+        "JWT scan on 64KB adversarial -eyJ input must run linearly, took {elapsed:?}"
     );
 }

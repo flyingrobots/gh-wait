@@ -244,3 +244,24 @@ fn format_local_eta_uses_offset_at_arrival_instant_across_dst_transition() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn human_diagnostic_normalizes_multiline_problem_and_remedy_to_single_line() {
+    let err_rec = json!({
+        "event": "error",
+        "code": "github.unavailable",
+        "problem": "request failed\nsecond line\r\nthird line",
+        "remedy": "check auth\nthen retry"
+    });
+    let rendered = format_record_human(&err_rec, "{}", &format_local_eta);
+    assert_eq!(
+        rendered,
+        "error github.unavailable: request failed second line third line (check auth then retry)\n"
+    );
+    assert_eq!(
+        rendered.matches('\n').count(),
+        1,
+        "human diagnostic prose must be strictly single-line: {rendered:?}"
+    );
+    assert!(!rendered.contains('\r'));
+}

@@ -90,6 +90,28 @@ pub(crate) async fn run_bounded_gh(
     timeout: Duration,
     max_stdout_bytes: usize,
 ) -> Result<String, SubprocessError> {
+    let deadline = tokio::time::Instant::now()
+        .checked_add(timeout)
+        .unwrap_or_else(tokio::time::Instant::now);
+    run_bounded_gh_until(config, args, deadline, timeout, max_stdout_bytes).await
+}
+
+/// Executes `gh` with `args`, enforcing an absolute shared `deadline` and
+/// `max_stdout_bytes`. Returns [`SubprocessError::TimedOut`] without spawning
+/// if `deadline` has already elapsed.
+pub(crate) async fn run_bounded_gh_until(
+    config: &GhCommandConfig,
+    args: &[&str],
+    deadline: tokio::time::Instant,
+    budget_for_error: Duration,
+    max_stdout_bytes: usize,
+) -> Result<String, SubprocessError> {
+    if deadline <= tokio::time::Instant::now() {
+        return Err(SubprocessError::TimedOut {
+            timeout: budget_for_error,
+        });
+    }
+
     let mut child = config
         .build_command(args)
         .spawn()
@@ -108,7 +130,7 @@ pub(crate) async fn run_bounded_gh(
         )));
     };
 
-    let outcome = tokio::time::timeout(timeout, async {
+    let outcome = tokio::time::timeout_at(deadline, async {
         let (stdout_bytes, stderr_bytes) = tokio::try_join!(
             read_bounded_stdout(stdout, max_stdout_bytes),
             read_capped_stderr(stderr, MAX_STDERR_CAPTURE_BYTES),
@@ -126,7 +148,9 @@ pub(crate) async fn run_bounded_gh(
         }
         Err(_elapsed) => {
             kill_and_reap(&mut child).await;
-            return Err(SubprocessError::TimedOut { timeout });
+            return Err(SubprocessError::TimedOut {
+                timeout: budget_for_error,
+            });
         }
     };
 

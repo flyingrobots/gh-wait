@@ -123,6 +123,34 @@ where
     .await
 }
 
+pub(super) async fn race_read_deadline_interrupt<F, D, Sig>(
+    work: F,
+    mut deadline: Pin<&mut D>,
+    signals: &Sig,
+) -> DeadlineRace<F::Output>
+where
+    F: Future,
+    D: Future<Output = ()>,
+    Sig: SignalPort,
+{
+    let mut work = pin!(work);
+    poll_fn(|cx| {
+        if signals.poll_interrupted(cx).is_ready() {
+            return Poll::Ready(DeadlineRace::Interrupted);
+        }
+        // Give a ready read precedence over a concurrent deadline so an
+        // available snapshot is evaluated before reporting timeout.
+        if let Poll::Ready(output) = work.as_mut().poll(cx) {
+            return Poll::Ready(DeadlineRace::Completed(output));
+        }
+        if deadline.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(DeadlineRace::Timeout);
+        }
+        Poll::Pending
+    })
+    .await
+}
+
 pub(super) async fn race_deadline_interrupt<F, D, Sig>(
     work: F,
     mut deadline: Pin<&mut D>,

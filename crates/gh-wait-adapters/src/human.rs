@@ -180,19 +180,40 @@ fn format_end_human(record: &Value) -> String {
     format!("end: status {status_text}{redacted}; receipt at {receipt}\n")
 }
 
+fn normalize_single_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                let _ = chars.next();
+            }
+            out.push(' ');
+        } else if ch == '\n' {
+            out.push(' ');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn format_diagnostic_human(event: &str, record: &Value) -> String {
     let label = if event == "startup.failed" {
         "startup failed"
     } else {
         event
     };
-    let code = record.get("code").and_then(Value::as_str).unwrap_or("");
-    let problem = record.get("problem").and_then(Value::as_str).unwrap_or("");
+    let code = normalize_single_line(record.get("code").and_then(Value::as_str).unwrap_or(""));
+    let problem =
+        normalize_single_line(record.get("problem").and_then(Value::as_str).unwrap_or(""));
     let remedy = record
         .get("remedy")
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
-        .map_or_else(String::new, |text| format!(" ({text})"));
+        .map_or_else(String::new, |text| {
+            format!(" ({})", normalize_single_line(text))
+        });
     format!("{label} {code}: {problem}{remedy}\n")
 }
 

@@ -130,6 +130,22 @@ pub fn diff_created_subscriptions(
         .collect()
 }
 
+/// Returns the created subscription ID only when the before/after delta
+/// unambiguously identifies a single subscription created by this listener.
+/// When multiple new IDs appear concurrently, ownership is ambiguous and
+/// nothing is deleted so foreign listeners are not terminated.
+fn owned_created_subscription_ids(
+    before: &BTreeSet<String>,
+    after: &BTreeSet<String>,
+) -> Vec<String> {
+    let created = diff_created_subscriptions(before, after);
+    if created.len() == 1 {
+        created
+    } else {
+        Vec::new()
+    }
+}
+
 /// Live pull-request event stream backed by `gh event listen --follow`.
 ///
 /// Dropping this stream signals the background driver task to kill and reap
@@ -401,7 +417,7 @@ async fn handle_stderr_read(
             ) => ids,
         };
         if let Some(after) = fetched {
-            state.captured_created_ids = Some(diff_created_subscriptions(before, &after));
+            state.captured_created_ids = Some(owned_created_subscription_ids(before, &after));
         }
     }
 
@@ -473,7 +489,7 @@ async fn cleanup_created_subscriptions(
         )
         .await
         {
-            Some(after) => diff_created_subscriptions(before, &after),
+            Some(after) => owned_created_subscription_ids(before, &after),
             None => Vec::new(),
         },
     };

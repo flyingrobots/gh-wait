@@ -416,7 +416,10 @@ pub(crate) fn negation_reaches_receipts(line: &str) -> bool {
         return true;
     }
     match parse_glob(pat.as_bytes()) {
-        Some(tokens) => glob_matches(&tokens, 0, b"receipts", 0),
+        Some(tokens) => {
+            glob_matches(&tokens, 0, b"receipts", 0, false)
+                || glob_matches(&tokens, 0, b"receipts", 0, true)
+        }
         None => true,
     }
 }
@@ -501,14 +504,20 @@ fn parse_glob(bytes: &[u8]) -> Option<Vec<GlobToken>> {
     Some(out)
 }
 
-fn glob_matches(tokens: &[GlobToken], ti: usize, text: &[u8], si: usize) -> bool {
+fn glob_matches(
+    tokens: &[GlobToken],
+    ti: usize,
+    text: &[u8],
+    si: usize,
+    case_insensitive: bool,
+) -> bool {
     let Some(token) = tokens.get(ti) else {
         return si == text.len();
     };
     match token {
         GlobToken::Star => {
             for k in si..=text.len() {
-                if glob_matches(tokens, ti.saturating_add(1), text, k) {
+                if glob_matches(tokens, ti.saturating_add(1), text, k, case_insensitive) {
                     return true;
                 }
             }
@@ -516,20 +525,37 @@ fn glob_matches(tokens: &[GlobToken], ti: usize, text: &[u8], si: usize) -> bool
         }
         GlobToken::Any => {
             si < text.len()
-                && glob_matches(tokens, ti.saturating_add(1), text, si.saturating_add(1))
+                && glob_matches(
+                    tokens,
+                    ti.saturating_add(1),
+                    text,
+                    si.saturating_add(1),
+                    case_insensitive,
+                )
         }
         GlobToken::Set { negated, ranges } => {
             let Some(&ch) = text.get(si) else {
                 return false;
             };
-            let up = ch.to_ascii_uppercase();
-            let inside = ranges
-                .iter()
-                .any(|&(lo, hi)| (lo <= ch && ch <= hi) || (lo <= up && up <= hi));
+            let inside = if case_insensitive {
+                let low = ch.to_ascii_lowercase();
+                let up = ch.to_ascii_uppercase();
+                ranges.iter().any(|&(lo, hi)| {
+                    (lo <= ch && ch <= hi) || (lo <= low && low <= hi) || (lo <= up && up <= hi)
+                })
+            } else {
+                ranges.iter().any(|&(lo, hi)| lo <= ch && ch <= hi)
+            };
             if inside == *negated {
                 return false;
             }
-            glob_matches(tokens, ti.saturating_add(1), text, si.saturating_add(1))
+            glob_matches(
+                tokens,
+                ti.saturating_add(1),
+                text,
+                si.saturating_add(1),
+                case_insensitive,
+            )
         }
     }
 }

@@ -7,9 +7,9 @@
 //! removing matching `<run>/` sidecar directories alongside deleted receipts,
 //! and skipping deletions under `--dry-run`.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read as _, Seek as _, SeekFrom};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::time::UNIX_EPOCH;
 
 use serde_json::{Map, Value};
@@ -49,6 +49,15 @@ pub(crate) fn run_receipt_retention(
     dry_run: bool,
     now_ms: i64,
 ) -> Option<RetentionStep> {
+    // Serialize live retention sweeps across concurrent writers so two runs
+    // cannot compute overlapping excess counts and over-delete below `count`.
+    // Dry-run performs no writes or deletions and skips creating a lock file.
+    let _retention_lock = if dry_run {
+        None
+    } else {
+        acquire_retention_lock(receipt_dir)
+    };
+
     let entries = fs::read_dir(receipt_dir).ok()?;
     let mut matching: Vec<(String, i64)> = Vec::new();
     for entry in entries.filter_map(Result::ok) {
@@ -132,8 +141,7 @@ pub(crate) fn run_receipt_retention(
             continue;
         }
         if let Some(stem) = name.strip_suffix(".jsonl") {
-            let sidecar_dir = receipt_dir.join(stem);
-            let _ = fs::remove_dir_all(&sidecar_dir);
+            remove_sidecar_if_safe(receipt_dir, stem);
         }
         deleted.push(Value::String(name));
     }
@@ -148,6 +156,37 @@ pub(crate) fn run_receipt_retention(
         ),
         detail: Some(Value::Object(detail)),
     })
+}
+
+fn acquire_retention_lock(receipt_dir: &Path) -> Option<File> {
+    let lock_path = receipt_dir.join(".retention.lock");
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
+fn remove_sidecar_if_safe(receipt_dir: &Path, stem: &str) {
+    if !is_safe_sidecar_stem(stem) {
+        return;
+    }
+    let sidecar_dir = receipt_dir.join(stem);
+    if fs::symlink_metadata(&sidecar_dir).is_ok_and(|meta| meta.file_type().is_dir()) {
+        let _ = fs::remove_dir_all(&sidecar_dir);
+    }
+}
+
+fn is_safe_sidecar_stem(stem: &str) -> bool {
+    if stem.is_empty() || stem.contains('/') || stem.contains('\\') {
+        return false;
+    }
+    let mut components = Path::new(stem).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
 }
 
 fn observe(path: &Path) -> Option<FileObservation> {

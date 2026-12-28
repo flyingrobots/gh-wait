@@ -15,7 +15,7 @@ use serde::Deserialize;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use super::process::{GhCommandConfig, run_bounded_gh};
+use super::process::{GhCommandConfig, run_bounded_gh_until};
 
 /// Provenance basis label for workflow-run level duration samples.
 pub const WORKFLOW_BASIS: &str = "recent successful GitHub Actions workflow runs";
@@ -242,10 +242,11 @@ pub(crate) async fn fetch_actions_history(
         "repos/{}/actions/runs?status=completed&per_page=30",
         target.repo()
     );
-    let runs_stdout = run_bounded_gh(
+    let runs_stdout = run_bounded_gh_until(
         config,
         &["api", "--hostname", "github.com", &runs_path],
-        remaining_budget(deadline),
+        deadline,
+        budget,
         max_bytes,
     )
     .await
@@ -257,6 +258,7 @@ pub(crate) async fn fetch_actions_history(
         target.repo(),
         &runs.job_run_ids,
         deadline,
+        budget,
         max_bytes,
     )
     .await;
@@ -269,21 +271,25 @@ async fn fetch_job_batches(
     repo: &str,
     run_ids: &[u64],
     deadline: Instant,
+    budget: Duration,
     max_bytes: usize,
 ) -> Vec<BTreeMap<String, Vec<i64>>> {
     let mut set = JoinSet::new();
     for (idx, &run_id) in run_ids.iter().enumerate() {
-        let remaining = remaining_budget(deadline);
-        if remaining.is_zero() {
+        if remaining_budget(deadline).is_zero() {
             break;
         }
         let cfg = config.clone();
         let path = format!("repos/{repo}/actions/runs/{run_id}/jobs?per_page=50");
         set.spawn(async move {
-            let stdout = run_bounded_gh(
+            if remaining_budget(deadline).is_zero() {
+                return None;
+            }
+            let stdout = run_bounded_gh_until(
                 &cfg,
                 &["api", "--hostname", "github.com", &path],
-                remaining,
+                deadline,
+                budget,
                 max_bytes,
             )
             .await

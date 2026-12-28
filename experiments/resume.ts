@@ -5,7 +5,6 @@ import {
   writeFileSync,
   accessSync,
   constants,
-  existsSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -25,7 +24,6 @@ function resolveNativeBinary(): string {
     process.env["CARGO_TARGET_DIR"]?.trim() || "target",
   );
   const debugBin = join(targetDir, "debug", "gh-wait");
-  if (existsSync(debugBin)) return debugBin;
   const build = Bun.spawnSync(
     ["cargo", "build", "--locked", "--bin", "gh-wait"],
     {

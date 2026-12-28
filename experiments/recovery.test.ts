@@ -15,7 +15,7 @@ it("recovers a missed review from history after suspension while CI advances", a
   try {
     const run = Bun.spawn(
       [process.execPath, resolve("experiments/resume.ts"), root],
-      { stderr: "pipe", stdout: "pipe", timeout: 20000 },
+      { stderr: "pipe", stdout: "pipe", timeout: 120_000 },
     );
     expect(await run.exited).toBe(0);
     const report = readFileSync(join(root, "Recovery.md"), "utf8");
@@ -143,4 +143,4 @@ it("recovers a missed review from history after suspension while CI advances", a
   } finally {
     rmSync(root, { recursive: true });
   }
-}, 25000);
+}, 125_000);

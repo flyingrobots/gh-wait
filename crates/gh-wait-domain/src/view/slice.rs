@@ -86,8 +86,10 @@ pub fn slice(graph: &TaskGraph, focus: &str, depth: usize) -> GraphSlice {
     }
 
     let mut acc = SliceAccumulator::new();
-    collect_ancestors(graph, focus, depth, &mut acc);
-    collect_descendants(graph, focus, depth, &mut acc);
+    let ancestor_boundary = collect_ancestors(graph, focus, depth, &mut acc);
+    let descendant_boundary = collect_descendants(graph, focus, depth, &mut acc);
+    add_ancestor_ghosts(graph, &ancestor_boundary, &mut acc);
+    add_descendant_ghosts(graph, &descendant_boundary, &mut acc);
 
     let prefix = focus_repo_prefix(focus);
     let all_nodes: Vec<SliceNode> = acc
@@ -120,9 +122,15 @@ pub fn slice(graph: &TaskGraph, focus: &str, depth: usize) -> GraphSlice {
     }
 }
 
-fn collect_ancestors(graph: &TaskGraph, focus: &str, max_depth: usize, acc: &mut SliceAccumulator) {
+fn collect_ancestors(
+    graph: &TaskGraph,
+    focus: &str,
+    max_depth: usize,
+    acc: &mut SliceAccumulator,
+) -> Vec<String> {
     let mut visited: BTreeSet<String> = BTreeSet::new();
     let mut queue: VecDeque<(String, usize)> = VecDeque::new();
+    let mut boundary = Vec::new();
     queue.push_back((focus.to_owned(), 0));
 
     while let Some((id, depth)) = queue.pop_front() {
@@ -141,23 +149,10 @@ fn collect_ancestors(graph: &TaskGraph, focus: &str, max_depth: usize, acc: &mut
                 }
             }
         } else {
-            let count = parent_ids
-                .iter()
-                .filter(|parent| !visited.contains(*parent) && graph.contains_node(parent))
-                .count();
-            if count > 0 {
-                let ghost_id = format!("{GHOST_ANCESTORS_PREFIX}{id}");
-                acc.include(ghost_id.clone());
-                acc.ghosts.insert(
-                    ghost_id,
-                    GhostData {
-                        label: format!("... {count} ancestor{}", if count == 1 { "" } else { "s" }),
-                        edges: vec![id],
-                    },
-                );
-            }
+            boundary.push(id);
         }
     }
+    boundary
 }
 
 fn collect_descendants(
@@ -165,9 +160,10 @@ fn collect_descendants(
     focus: &str,
     max_depth: usize,
     acc: &mut SliceAccumulator,
-) {
+) -> Vec<String> {
     let mut visited: BTreeSet<String> = BTreeSet::new();
     let mut queue: VecDeque<(String, usize)> = VecDeque::new();
+    let mut boundary = Vec::new();
     queue.push_back((focus.to_owned(), 0));
 
     while let Some((id, depth)) = queue.pop_front() {
@@ -186,24 +182,57 @@ fn collect_descendants(
                 }
             }
         } else {
-            let count = child_ids
-                .iter()
-                .filter(|child| !visited.contains(*child) && graph.contains_node(child))
-                .count();
-            if count > 0 {
-                let ghost_id = format!("{GHOST_DESCENDANTS_PREFIX}{id}");
-                acc.include(ghost_id.clone());
-                acc.ghosts.insert(
-                    ghost_id,
-                    GhostData {
-                        label: format!(
-                            "... {count} descendant{}",
-                            if count == 1 { "" } else { "s" }
-                        ),
-                        edges: Vec::new(),
-                    },
-                );
-            }
+            boundary.push(id);
+        }
+    }
+    boundary
+}
+
+fn add_ancestor_ghosts(graph: &TaskGraph, boundary: &[String], acc: &mut SliceAccumulator) {
+    for id in boundary {
+        let Some(parent_ids) = graph.parents(id) else {
+            continue;
+        };
+        let count = parent_ids
+            .iter()
+            .filter(|parent| !acc.included_set.contains(*parent) && graph.contains_node(parent))
+            .count();
+        if count > 0 {
+            let ghost_id = format!("{GHOST_ANCESTORS_PREFIX}{id}");
+            acc.include(ghost_id.clone());
+            acc.ghosts.insert(
+                ghost_id,
+                GhostData {
+                    label: format!("... {count} ancestor{}", if count == 1 { "" } else { "s" }),
+                    edges: vec![id.clone()],
+                },
+            );
+        }
+    }
+}
+
+fn add_descendant_ghosts(graph: &TaskGraph, boundary: &[String], acc: &mut SliceAccumulator) {
+    for id in boundary {
+        let Some(child_ids) = graph.children(id) else {
+            continue;
+        };
+        let count = child_ids
+            .iter()
+            .filter(|child| !acc.included_set.contains(*child) && graph.contains_node(child))
+            .count();
+        if count > 0 {
+            let ghost_id = format!("{GHOST_DESCENDANTS_PREFIX}{id}");
+            acc.include(ghost_id.clone());
+            acc.ghosts.insert(
+                ghost_id,
+                GhostData {
+                    label: format!(
+                        "... {count} descendant{}",
+                        if count == 1 { "" } else { "s" }
+                    ),
+                    edges: Vec::new(),
+                },
+            );
         }
     }
 }

@@ -669,15 +669,24 @@ fn strip_bot_suffix_ascii_case(raw: &str) -> Option<&str> {
     }
 }
 
+fn is_ecmascript_whitespace(ch: char) -> bool {
+    (ch.is_whitespace() && ch != '\u{0085}') || ch == '\u{feff}'
+}
+
 fn validate_expected_names(raw_names: &[String]) -> Result<Vec<String>, TargetValidationError> {
     let mut seen = BTreeSet::new();
     let mut validated = Vec::with_capacity(raw_names.len());
     for value in raw_names {
         let char_count = value.chars().count();
+        let has_surrounding_ws = value.chars().next().is_some_and(is_ecmascript_whitespace)
+            || value
+                .chars()
+                .next_back()
+                .is_some_and(is_ecmascript_whitespace);
         if char_count == 0
             || char_count > MAX_EXPECT_NAME_CHARS
             || value.chars().any(char::is_control)
-            || value.as_str() != value.trim()
+            || has_surrounding_ws
             || value.starts_with("--")
             || !seen.insert(value.as_str())
         {

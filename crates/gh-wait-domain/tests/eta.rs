@@ -436,3 +436,30 @@ fn compute_eta_omits_bottleneck_share_when_all_pending_checks_are_overdue() {
         Some("2 jobs remain; alpha takes ~0s")
     );
 }
+
+#[test]
+fn format_iso8601_formats_expanded_years_with_sign_and_six_digits() {
+    assert_eq!(
+        format_iso8601_utc_ms(253_402_300_800_000),
+        "+010000-01-01T00:00:00.000Z"
+    );
+    assert_eq!(
+        format_iso8601_utc_ms(-62_167_219_200_000 - 86_400_000),
+        "-000001-12-31T00:00:00.000Z"
+    );
+}
+
+#[test]
+fn compute_eta_tie_breaks_case_insensitively_matching_locale_compare() {
+    let eta = compute_eta(
+        &[
+            pending_item("Beta", "PENDING", Some(0), Some(120), None, Some(3), None),
+            pending_item("alpha", "PENDING", Some(0), Some(120), None, Some(3), None),
+        ],
+        None,
+        None,
+    )
+    .expect("eta expected");
+
+    assert_eq!(eta.bottleneck_name.as_deref(), Some("alpha"));
+}

@@ -91,6 +91,172 @@ fn cli_help_prints_expected_synopsis_and_exits_zero() {
 }
 
 #[test]
+fn cli_version_prints_version_and_exits_zero() {
+    let output = Command::new(env!("CARGO_BIN_EXE_gh-wait-view"))
+        .arg("--version")
+        .output()
+        .expect("run gh-wait-view --version");
+    assert!(
+        output.status.success(),
+        "expected exit 0 for --version, got {:?}: stderr={}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+    assert!(
+        stdout.trim().starts_with("gh-wait-view "),
+        "unexpected --version stdout: {stdout:?}"
+    );
+}
+
+#[test]
+fn viewport_tracks_selected_node_vertically_and_horizontally() {
+    // 3-layer slice (#1 -> #2 -> #3/#4 + descendant ghost) exceeds 9-line DAG budget at 80x24.
+    let graph = parse_graph(DEEP_DAG).expect("valid deep dag");
+    let mut model = ViewModel::new(
+        Feed {
+            graph: Some(graph),
+            stamp: "12:00:00".to_owned(),
+            rows: Vec::new(),
+            warnings: Vec::new(),
+        },
+        "o/r#2".to_owned(),
+        80,
+        24,
+    );
+    // Navigate down to child #3; viewport must scroll so #3 is rendered.
+    model.handle_key(key(KeyCode::Down));
+    assert_eq!(model.selected(), "o/r#3");
+    let screen_down = render_to_string(&model, 80, 24);
+    assert!(
+        screen_down.contains("#3 unlocks"),
+        "selected child #3 must be visible in 80x24 viewport:\n{screen_down}"
+    );
+
+    // Wide sibling layer (8 children > 80 cols): navigating right keeps selected rightmost child visible.
+    let wide_dag = r#"{
+      "nodes": [
+        { "id": "o/r#1", "title": "Focus", "state": "wip" },
+        { "id": "o/r#10", "title": "C10", "state": "blocked" },
+        { "id": "o/r#11", "title": "C11", "state": "blocked" },
+        { "id": "o/r#12", "title": "C12", "state": "blocked" },
+        { "id": "o/r#13", "title": "C13", "state": "blocked" },
+        { "id": "o/r#14", "title": "C14", "state": "blocked" },
+        { "id": "o/r#15", "title": "C15", "state": "blocked" },
+        { "id": "o/r#16", "title": "C16", "state": "blocked" },
+        { "id": "o/r#17", "title": "C17", "state": "blocked" }
+      ],
+      "edges": {
+        "declared": [
+          { "from": "o/r#1", "to": "o/r#10" },
+          { "from": "o/r#1", "to": "o/r#11" },
+          { "from": "o/r#1", "to": "o/r#12" },
+          { "from": "o/r#1", "to": "o/r#13" },
+          { "from": "o/r#1", "to": "o/r#14" },
+          { "from": "o/r#1", "to": "o/r#15" },
+          { "from": "o/r#1", "to": "o/r#16" },
+          { "from": "o/r#1", "to": "o/r#17" }
+        ]
+      }
+    }"#;
+    let wide_graph = parse_graph(wide_dag).expect("valid wide dag");
+    let mut wide_model = ViewModel::new(
+        Feed {
+            graph: Some(wide_graph),
+            stamp: "12:00:00".to_owned(),
+            rows: Vec::new(),
+            warnings: Vec::new(),
+        },
+        "o/r#1".to_owned(),
+        80,
+        24,
+    );
+    wide_model.handle_key(key(KeyCode::Down));
+    for _ in 0..7 {
+        wide_model.handle_key(key(KeyCode::Right));
+    }
+    assert_eq!(wide_model.selected(), "o/r#17");
+    let screen_wide = render_to_string(&wide_model, 80, 24);
+    assert!(
+        screen_wide.contains("#17 unlocks"),
+        "selected rightmost child #17 must be visible in 80x24 viewport:\n{screen_wide}"
+    );
+}
+
+#[test]
+fn dag_connectors_follow_actual_edges_including_branches_and_skipped_layers() {
+    // #1 -> #3, #2 -> #4, #3 -> #4 (focus #4, depth 2).
+    // Layers are [#2, #1], [#3], [#4]; #2 must NOT connect into #3,
+    // and both #2 (skipped layer) and #3 connect into #4.
+    let skip_dag = r#"{
+      "nodes": [
+        { "id": "o/r#1", "title": "One", "state": "done" },
+        { "id": "o/r#2", "title": "Two", "state": "done" },
+        { "id": "o/r#3", "title": "Three", "state": "done" },
+        { "id": "o/r#4", "title": "Four", "state": "wip" }
+      ],
+      "edges": {
+        "declared": [
+          { "from": "o/r#1", "to": "o/r#3" },
+          { "from": "o/r#2", "to": "o/r#4" },
+          { "from": "o/r#3", "to": "o/r#4" }
+        ]
+      }
+    }"#;
+    let graph = parse_graph(skip_dag).expect("valid skip dag");
+    let mut model = ViewModel::new(
+        Feed {
+            graph: Some(graph),
+            stamp: "12:00:00".to_owned(),
+            rows: Vec::new(),
+            warnings: Vec::new(),
+        },
+        "o/r#4".to_owned(),
+        80,
+        32,
+    );
+    model.handle_key(key(KeyCode::Char('+'))); // depth 2
+    let screen = render_to_string(&model, 80, 32);
+    assert!(screen.contains("#1 done"), "screen:\n{screen}");
+    assert!(screen.contains("#2 done"), "screen:\n{screen}");
+    assert!(screen.contains("#3 done"), "screen:\n{screen}");
+    assert!(screen.contains("#4 wip"), "screen:\n{screen}");
+
+    // Branching fan-out: #1 -> #2 and #1 -> #3 must render two '▼' arrows above the child layer.
+    let branch_dag = r#"{
+      "nodes": [
+        { "id": "o/r#1", "title": "Root", "state": "wip" },
+        { "id": "o/r#2", "title": "Left", "state": "blocked" },
+        { "id": "o/r#3", "title": "Right", "state": "blocked" }
+      ],
+      "edges": {
+        "declared": [
+          { "from": "o/r#1", "to": "o/r#2" },
+          { "from": "o/r#1", "to": "o/r#3" }
+        ]
+      }
+    }"#;
+    let bgraph = parse_graph(branch_dag).expect("valid branch dag");
+    let bmodel = ViewModel::new(
+        Feed {
+            graph: Some(bgraph),
+            stamp: "12:00:00".to_owned(),
+            rows: Vec::new(),
+            warnings: Vec::new(),
+        },
+        "o/r#1".to_owned(),
+        80,
+        24,
+    );
+    let bscreen = render_to_string(&bmodel, 80, 24);
+    let arrow_count = bscreen.matches('▼').count();
+    assert_eq!(
+        arrow_count, 2,
+        "branching to 2 children must render 2 '▼' connectors:\n{bscreen}"
+    );
+}
+
+#[test]
 fn test_backend_renders_listing_1_layout_at_80x24() {
     let graph = parse_graph(LISTING_1_DAG).expect("valid listing 1 dag");
     let history_text = concat!(

@@ -448,6 +448,8 @@ fn w14_rejects_invalid_expect_check_names_including_control_chars() {
         vec![overlong.as_str()],
         vec!["--by", "ci"],
         vec![" ci"],
+        vec!["\u{feff}ci"],
+        vec!["ci\u{feff}"],
         vec!["ci "],
     ] {
         assert!(

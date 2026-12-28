@@ -292,6 +292,86 @@ fn parse_graph_rejects_node_and_edge_count_bounds() {
 }
 
 #[test]
+fn slice_counts_boundary_ghosts_against_final_visible_node_set() {
+    // Descendant triangle: F -> A, F -> B, A -> B at depth 1.
+    // B is visible in the final slice, so A must NOT emit a descendant ghost for B.
+    let desc_triangle = json!({
+        "nodes": [
+            { "id": "o/r#1", "state": "wip" },
+            { "id": "o/r#2", "state": "blocked" },
+            { "id": "o/r#3", "state": "blocked" }
+        ],
+        "edges": {
+            "declared": [
+                { "from": "o/r#1", "to": "o/r#2" },
+                { "from": "o/r#1", "to": "o/r#3" },
+                { "from": "o/r#2", "to": "o/r#3" }
+            ]
+        }
+    })
+    .to_string();
+    let g_desc = parse_graph(&desc_triangle).expect("valid descendant triangle");
+    let s_desc = slice(&g_desc, "o/r#1", 1);
+    assert!(
+        !s_desc.nodes.iter().any(|n| n.ghost),
+        "visible sibling #3 must not produce a descendant ghost: {:?}",
+        s_desc.nodes
+    );
+
+    // Ancestor triangle: A -> F, B -> F, A -> B at depth 1.
+    // A is visible in the final slice, so B must NOT emit an ancestor ghost for A.
+    let anc_triangle = json!({
+        "nodes": [
+            { "id": "o/r#1", "state": "done" },
+            { "id": "o/r#2", "state": "done" },
+            { "id": "o/r#3", "state": "wip" }
+        ],
+        "edges": {
+            "declared": [
+                { "from": "o/r#1", "to": "o/r#3" },
+                { "from": "o/r#2", "to": "o/r#3" },
+                { "from": "o/r#1", "to": "o/r#2" }
+            ]
+        }
+    })
+    .to_string();
+    let g_anc = parse_graph(&anc_triangle).expect("valid ancestor triangle");
+    let s_anc = slice(&g_anc, "o/r#3", 1);
+    assert!(
+        !s_anc.nodes.iter().any(|n| n.ghost),
+        "visible parent #1 must not produce an ancestor ghost: {:?}",
+        s_anc.nodes
+    );
+
+    // 41 direct children connected in a chain: 42 total visible nodes must NOT collapse.
+    let mut nodes = vec![json!({ "id": "o/r#1", "state": "wip" })];
+    let mut edges = Vec::new();
+    for i in 2..=42 {
+        nodes.push(json!({ "id": format!("o/r#{i}"), "state": "blocked" }));
+        edges.push(json!({ "from": "o/r#1", "to": format!("o/r#{i}") }));
+        if i > 2 {
+            edges.push(json!({ "from": format!("o/r#{}", i - 1), "to": format!("o/r#{i}") }));
+        }
+    }
+    let chain = json!({ "nodes": nodes, "edges": { "declared": edges } }).to_string();
+    let g_chain = parse_graph(&chain).expect("valid 42-node chain");
+    let s_chain = slice(&g_chain, "o/r#1", 1);
+    assert!(
+        !s_chain.collapsed_to_focus,
+        "42 visible nodes must not collapse"
+    );
+    assert_eq!(s_chain.total_nodes, 42);
+    assert!(!s_chain.nodes.iter().any(|n| n.ghost));
+}
+
+#[test]
+fn sanitize_handles_repeated_unterminated_string_escapes_in_linear_time() {
+    let payload = "\u{001b}P".repeat(20_000);
+    let cleaned = sanitize_terminal_text(&payload);
+    assert_eq!(cleaned, "");
+}
+
+#[test]
 fn slice_collapses_large_neighborhood_over_80_nodes_to_focus_only() {
     // 1 focus node + 80 direct children = 81 nodes (> MAX_VISIBLE_SLICE_NODES).
     let mut nodes = vec![json!({ "id": issue_id(1), "state": "wip" })];

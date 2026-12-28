@@ -22,6 +22,7 @@ import {
   RUST_DIR,
   SCHEMAS_DIR,
   SDL,
+  writeGenerated,
 } from "../scripts/generate.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -274,5 +275,53 @@ describe("schema generation toolchain", () => {
         rmSync(dir, { recursive: true, force: true });
       }
     }
+  });
+
+  test("writeGenerated refuses symlinked Rust destination without overwriting its target", () => {
+    const dir = copyFixtureTree();
+    try {
+      const originalSdl = readFileSync(join(dir, SDL), "utf8");
+      const messagesPath = join(dir, RUST_DIR, "messages.rs");
+      rmSync(messagesPath);
+      symlinkSync(join(dir, SDL), messagesPath);
+
+      expect(() =>
+        writeGenerated(dir, {
+          sdl: readFileSync(join(dir, SDL)),
+          cliSdl: readFileSync(join(dir, CLI_SDL)),
+          dockerfile: readFileSync(join(dir, DOCKERFILE)),
+          generators: {
+            wesley: "0.3.0-alpha.4",
+            wesleyParleyVous: "0.1.0-alpha.3",
+            wesleyCliRev: "d64d694da7705982029a820ee00281ed28ab339c",
+          },
+          schemas: {
+            [`${SCHEMAS_DIR}/gh-wait.snapshot.schema.json`]:
+              Buffer.from("{}\n"),
+          },
+          typescript: Buffer.from("// ts\n"),
+          cli: { [`${CLI_DIR}/cli.parser.ts`]: Buffer.from("// cli\n") },
+          rust: {
+            [`${RUST_DIR}/messages.rs`]: Buffer.from("// overwritten\n"),
+          },
+        }),
+      ).toThrow(/symlink/);
+
+      expect(readFileSync(join(dir, SDL), "utf8")).toBe(originalSdl);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("Dockerfile.npm copies crates/gh-wait-schema/src/generated before offline generate:check", () => {
+    const dockerfileNpm = readFileSync(join(ROOT, "Dockerfile.npm"), "utf8");
+    const copyIdx = dockerfileNpm.indexOf(
+      "COPY crates/gh-wait-schema/src/generated ./crates/gh-wait-schema/src/generated",
+    );
+    const checkIdx = dockerfileNpm.indexOf(
+      "bun run generate:check -- --offline",
+    );
+    expect(copyIdx).toBeGreaterThan(-1);
+    expect(checkIdx).toBeGreaterThan(copyIdx);
   });
 });

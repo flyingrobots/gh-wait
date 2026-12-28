@@ -129,3 +129,32 @@ fn reads_only_two_newest_daily_files_and_tails_last_512_kib() {
         feed.warnings
     );
 }
+
+#[test]
+fn preserves_complete_jsonl_record_at_exact_aligned_tail_boundary() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let max_bytes = usize::try_from(MAX_TAIL_BYTES).expect("fits in usize");
+
+    // Build one valid JSONL record whose byte length (including trailing '\n')
+    // equals MAX_TAIL_BYTES exactly, preceded by "x\n".
+    let prefix = "{\"event\":\"result\",\"run\":\"01M9S68YTC4YXMS24V4M84F11R\",\"t\":1766911911000,\"seq\":7,\"outcome\":\"waiting\",\"pr\":\"https://github.com/o/r/pull/1\",\"pad\":\"";
+    let suffix = "\"}\n";
+    let pad_len = max_bytes
+        .checked_sub(prefix.len() + suffix.len())
+        .expect("record template fits inside MAX_TAIL_BYTES");
+    let aligned_row = format!("{prefix}{}{suffix}", "a".repeat(pad_len));
+    assert_eq!(aligned_row.len(), max_bytes);
+
+    let mut content = String::from("x\n");
+    content.push_str(&aligned_row);
+    fs::write(dir.path().join("2026-12-12.jsonl"), &content).expect("write aligned file");
+
+    let mut source = ViewFileSource::new(dir.path(), None);
+    let feed = source.read(None);
+    assert_eq!(
+        feed.rows.len(),
+        1,
+        "complete record starting at exact aligned tail boundary must be retained"
+    );
+    assert!(feed.rows[0].contains("waiting o/r#1"));
+}

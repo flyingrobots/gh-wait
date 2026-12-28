@@ -10,11 +10,11 @@
 //! - Merge-conflict fail-fast detection ([`is_conflicted`], [`is_blocked_by_conflict`])
 //! - Terminal decision evaluation ([`decide`]) and CLI exit-code mapping ([`Outcome::exit_code`])
 //!
-//! Note on `flyingrobots/gh-wait#33`: that issue (grace window before returning
-//! `no_success` when only fast `NEUTRAL`/`SKIPPED` checks report without
-//! `--expect`) remains open upstream with no merged regression fixture; bare
-//! `checks` without `--expect` therefore preserves current TypeScript parity
-//! and yields [`Outcome::NoSuccess`] on a skipped/neutral-only set.
+//! Stateless evaluation via [`decide`] yields [`Outcome::NoSuccess`] on a
+//! `SKIPPED`/`NEUTRAL`-only check set; when `--expect` is omitted, the
+//! event-driven orchestrator applies a bounded startup grace window
+//! (`DEFAULT_NO_SUCCESS_GRACE`, `30s`) before concluding `no_success` so late
+//! GitHub Actions check runs can register (`flyingrobots/gh-wait#33`).
 
 use core::fmt;
 use core::time::Duration;

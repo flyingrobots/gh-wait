@@ -78,11 +78,13 @@ if (process.argv[2] === "event") {
   };
   const ci = { __typename: "StatusContext", context: "ci", state };
   const nodes =
-    scenario === "late"
-      ? again
-        ? [bot, { ...ci, state: "SUCCESS" }]
-        : [bot]
-      : [ci];
+    scenario === "neutral_only"
+      ? [bot]
+      : scenario === "late"
+        ? again
+          ? [bot, { ...ci, state: "SUCCESS" }]
+          : [bot]
+        : [ci];
   const contexts = { totalCount: nodes.length, nodes };
   const commit = { oid, statusCheckRollup: { contexts } };
   const pullRequest = {

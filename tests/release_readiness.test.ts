@@ -214,6 +214,8 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
     expect(workflow).toContain("x86_64-unknown-linux-gnu");
     expect(workflow).toContain("aarch64-apple-darwin");
     expect(workflow).toContain("x86_64-apple-darwin");
+    expect(workflow).toContain("macos-15");
+    expect(workflow).not.toContain("macos-14");
     expect(workflow).toContain("--remap-path-prefix=");
 
     // crates.io publish order

@@ -184,7 +184,8 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
     expect(ci).toContain("bun run generate:check");
     expect(ci).toContain("bash -n install.sh");
     expect(ci).toContain("shellcheck install.sh");
-    expect(ci).toContain("npx --yes jsr publish --dry-run");
+    expect(ci).toContain("node_modules/.bin/jsr");
+    expect(ci).not.toContain("npx --yes jsr");
     expect(ci).toContain("packages/gh-wait-schema");
     expect(ci).toContain("packages/gh-wait");
     expect(ci).toContain("packages/gh-wait-view");
@@ -240,9 +241,11 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
     expect(waitIdx).toBeGreaterThan(schemaIdx);
     expect(viewIdx).toBeGreaterThan(waitIdx);
 
-    // JSR publish order
-    expect(workflow).toContain("npx --yes jsr publish --dry-run");
-    expect(workflow).toContain("npx --yes jsr publish)");
+    // JSR publish order using the lockfile-pinned local binary (no unpinned npx)
+    expect(workflow).toContain("node_modules/.bin/jsr");
+    expect(workflow).not.toContain("npx --yes jsr");
+    expect(workflow).toContain('"${jsr_bin}" publish --dry-run');
+    expect(workflow).toContain('"${jsr_bin}" publish)');
     const jsrSection = workflow.slice(workflow.indexOf("publish-jsr:"));
     const jsrMatch = jsrSection.match(/for dir in([\s\S]*?); do/);
     expect(jsrMatch).not.toBeNull();
@@ -315,6 +318,16 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
       expect(block).toContain("startsWith(github.ref, 'refs/tags/v')");
       expect(block).toContain("environment: release");
     }
+
+    // JSR CLI must be pinned to an exact version in package.json + bun.lock before granting OIDC.
+    const rootPkg = JSON.parse(
+      readFileSync(join(ROOT, "package.json"), "utf8"),
+    ) as { devDependencies?: Record<string, string> };
+    const jsrVersion = rootPkg.devDependencies?.["jsr"];
+    expect(jsrVersion).toMatch(/^\d+\.\d+\.\d+$/);
+    const bunLock = readFileSync(join(ROOT, "bun.lock"), "utf8");
+    expect(bunLock).toContain(`"jsr@${jsrVersion}"`);
+    expect(workflow).not.toMatch(/npx\s+(?:--yes\s+)?jsr\b/);
   });
 
   test("native Rust binaries and Parley tool spec derive release version from Cargo package metadata rather than generated CLI constants", () => {
@@ -548,15 +561,12 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
   }, 30_000);
 
   test("jsr publish --dry-run succeeds for all three scoped JSR packages in dependency order", () => {
+    const jsrBin = join(ROOT, "node_modules/.bin/jsr");
     for (const pkgDir of PACKAGES) {
-      const res = spawnSync(
-        "npx",
-        ["--yes", "jsr", "publish", "--dry-run", "--allow-dirty"],
-        {
-          cwd: join(ROOT, pkgDir),
-          encoding: "utf8",
-        },
-      );
+      const res = spawnSync(jsrBin, ["publish", "--dry-run", "--allow-dirty"], {
+        cwd: join(ROOT, pkgDir),
+        encoding: "utf8",
+      });
       expect(res.status).toBe(0);
       expect(res.stderr + res.stdout).toContain("Dry run complete");
     }

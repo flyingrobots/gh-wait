@@ -252,11 +252,12 @@ jobs:
 
       - name: Dry-run JSR publish in lock-step dependency order
         run: |
+          jsr_bin="${PWD}/node_modules/.bin/jsr"
           for dir in \
             packages/gh-wait-schema \
             packages/gh-wait \
             packages/gh-wait-view; do
-            (cd "${dir}" && npx --yes jsr publish --dry-run)
+            (cd "${dir}" && "${jsr_bin}" publish --dry-run)
           done
 
   verify-release:
@@ -413,11 +414,12 @@ jobs:
 
       - name: Publish JSR packages in lock-step dependency order
         run: |
+          jsr_bin="${PWD}/node_modules/.bin/jsr"
           for dir in \
             packages/gh-wait-schema \
             packages/gh-wait \
             packages/gh-wait-view; do
-            (cd "${dir}" && npx --yes jsr publish)
+            (cd "${dir}" && "${jsr_bin}" publish)
           done
 
   publish-release:

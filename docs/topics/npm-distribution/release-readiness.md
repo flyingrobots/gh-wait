@@ -3,7 +3,7 @@ title: Multi-registry release readiness report (v0.1.0 candidate)
 summary: Verified lock-step release identity, multi-registry dependency order, dry-run gates, provenance, and partial-release forward recovery across crates.io, npm, JSR, and GitHub Releases.
 type: reference
 created: 2026-12-21T21:49:00Z
-updated: 2026-12-28T06:35:00-08:00
+updated: 2026-12-28T06:46:00-08:00
 visibility: public
 authors:
   - James Ross
@@ -50,10 +50,10 @@ Table 3 maps each automated CI job and local readiness test to the release contr
 
 | Gate | Location | Checks executed |
 | --- | --- | --- |
-| Unified TypeScript and installer CI | `.github/workflows/ci.yml` (`verify`) | Installs pinned Bun, Node.js 22, and pinned Rust (`rust-toolchain.toml`), then runs `bun run versions:check`, `bun run build`, `bun run check`, `bun run lint`, `npx --yes jsr publish --dry-run` for all three scoped packages, `bash -n install.sh`, `shellcheck install.sh`, and `bun test`. |
+| Unified TypeScript and installer CI | `.github/workflows/ci.yml` (`verify`) | Installs pinned Bun, Node.js 22, and pinned Rust (`rust-toolchain.toml`), then runs `bun run versions:check`, `bun run build`, `bun run check`, `bun run lint`, lockfile-pinned `node_modules/.bin/jsr publish --dry-run` for all three scoped packages, `bash -n install.sh`, `shellcheck install.sh`, and `bun test`. |
 | Hermetic schema generation CI | `.github/workflows/ci.yml` (`generate`) | Executes `bun run generate:check` inside Docker (`--network=none`) to prove zero schema, TS, or Rust drift. |
 | Unified Rust CI | `.github/workflows/ci.yml` (`rust-verify`) | Runs `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --all-features --locked`, and `cargo package --workspace --locked`. |
-| Release readiness test suite | `tests/release_readiness.test.ts` | Verifies CI and publish workflow invariants (`dry_run` default `true`, `id-token: write`, lock-step tag gate, binary matrix, ordered cohorts), runs real `npm publish --dry-run`, `npx --yes jsr publish --dry-run`, and `cargo package --workspace --locked`, and models partial-release forward recovery offline. |
+| Release readiness test suite | `tests/release_readiness.test.ts` | Verifies CI and publish workflow invariants (`dry_run` default `true`, `id-token: write`, lock-step tag gate, binary matrix, ordered cohorts, exact pinned `jsr` binary), runs real `npm publish --dry-run`, lockfile-pinned `jsr publish --dry-run`, and `cargo package --workspace --locked`, and models partial-release forward recovery offline. |
 
 _Table 3. Automated CI and release-readiness gates. All four gates must pass on `main` before tagging a release._
 

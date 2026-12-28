@@ -71,8 +71,9 @@ jobs:
       - name: Verify JSR dry-run publish for all scoped packages
         working-directory: gh-wait
         run: |
+          jsr_bin="${PWD}/node_modules/.bin/jsr"
           for dir in packages/gh-wait-schema packages/gh-wait packages/gh-wait-view; do
-            (cd "${dir}" && npx --yes jsr publish --dry-run)
+            (cd "${dir}" && "${jsr_bin}" publish --dry-run)
           done
 
       # ubuntu-latest ships ShellCheck; print its version so a runner image

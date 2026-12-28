@@ -3,7 +3,7 @@ title: npm and JSR distribution contract, dependencies, and regeneration proof
 summary: Recorded decisions for the three scoped npm/JSR compatibility packages, native Rust binary delegation, runtime dependency classification, and hermetic Wesley regeneration verification.
 type: reference
 created: 2026-12-21T21:35:00Z
-updated: 2026-12-28T06:00:00-08:00
+updated: 2026-12-28T06:46:00-08:00
 visibility: public
 authors:
   - James Ross
@@ -36,7 +36,7 @@ Table 2 summarizes the operational distribution policy enforced across these pac
 | Platforms | macOS and Linux. |
 | Rust crate isolation | `cargo package --list` for all five Rust crates (`gh-wait-schema`, `gh-wait-domain`, `gh-wait-adapters`, `gh-wait`, `gh-wait-view`) excludes `packages/` and contains zero TypeScript or JavaScript files (enforced by `tests/npm_consumer_isolation.test.ts`). |
 | CLI prerequisite | GitHub CLI (`gh`) installed and authenticated with `gh event listen` support for live `gh-wait` runs (`gh-wait-view` runs offline against local history and DAG files). |
-| JSR disposition | Enabled for all three scoped packages (`packages/gh-wait-schema/jsr.json`, `packages/gh-wait/jsr.json`, `packages/gh-wait-view/jsr.json`); all three pass `npx jsr publish --dry-run` with explicit JSR-clean TypeScript exports and zero third-party npm runtime dependencies beyond `@flyingrobots/gh-wait-schema`. |
+| JSR disposition | Enabled for all three scoped packages (`packages/gh-wait-schema/jsr.json`, `packages/gh-wait/jsr.json`, `packages/gh-wait-view/jsr.json`); all three pass lockfile-pinned `node_modules/.bin/jsr publish --dry-run` with explicit JSR-clean TypeScript exports and zero third-party npm runtime dependencies beyond `@flyingrobots/gh-wait-schema`. |
 | Publication gate | `.github/workflows/publish.yml` defaults `dry_run` to `true` on `workflow_dispatch`; live publication stays disabled until an explicit `vX.Y.Z` release tag is approved and pushed. |
 
 _Table 2. Distribution and isolation invariants for npm, JSR, and `crates.io`. Automated tests fail CI if any package violates these boundaries._

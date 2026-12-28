@@ -85,6 +85,51 @@ it("recovers a missed review from history after suspension while CI advances", a
       "Schema violation at $.waiting_for[0].elapsed_seconds",
     );
 
+    // Malformed Parley-vous envelope records (receipt.head and end) must fail full schema validation.
+    const badHeadLines = original
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        if (parsed["event"] === "receipt.head") {
+          const { argv: _omit, ...rest } = parsed;
+          return JSON.stringify(rest);
+        }
+        return line;
+      })
+      .join("\n");
+    writeFileSync(file, badHeadLines + "\n", "utf8");
+    const badHead = Bun.spawnSync(
+      [process.execPath, resolve("experiments/replay.ts"), root],
+      { timeout: 4000 },
+    );
+    expect(badHead.exitCode).not.toBe(0);
+    expect(badHead.stderr.toString()).toContain(
+      "Schema violation at $: missing required property argv",
+    );
+
+    const badEndLines = original
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        if (parsed["event"] === "end") {
+          const { receipt: _r, redacted: _red, ...rest } = parsed;
+          return JSON.stringify(rest);
+        }
+        return line;
+      })
+      .join("\n");
+    writeFileSync(file, badEndLines + "\n", "utf8");
+    const badEnd = Bun.spawnSync(
+      [process.execPath, resolve("experiments/replay.ts"), root],
+      { timeout: 4000 },
+    );
+    expect(badEnd.exitCode).not.toBe(0);
+    expect(badEnd.stderr.toString()).toContain(
+      "Schema violation at $: missing required property receipt",
+    );
+
     writeFileSync(file, original, "utf8");
     appendFileSync(file, original);
     const duplicate = Bun.spawnSync(

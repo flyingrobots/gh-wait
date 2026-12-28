@@ -15,6 +15,24 @@ const injection = z
   .object({ start: z.number(), completed: z.number(), resumed: z.number() })
   .parse(read("injection.json"));
 
+const repoRoot = resolve(import.meta.dir, "..");
+const parleySchemaDir = join(
+  repoRoot,
+  "crates/gh-wait-adapters/tests/fixtures/parley-vous-schemas",
+);
+const receiptHeadJsonSchema = JSON.parse(
+  readFileSync(
+    join(parleySchemaDir, "parley-vous.receipt.head.schema.json"),
+    "utf8",
+  ),
+) as JsonSchemaNode;
+const endJsonSchema = JSON.parse(
+  readFileSync(
+    join(parleySchemaDir, "parley-vous.end.schema.json"),
+    "utf8",
+  ),
+) as JsonSchemaNode;
+
 interface JsonSchemaNode {
   type?: string;
   const?: unknown;
@@ -24,7 +42,51 @@ interface JsonSchemaNode {
   properties?: Record<string, JsonSchemaNode>;
   items?: JsonSchemaNode;
   minimum?: number;
+  maximum?: number;
   minLength?: number;
+  minItems?: number;
+  minProperties?: number;
+  not?: JsonSchemaNode;
+  anyOf?: readonly JsonSchemaNode[];
+  format?: string;
+}
+
+function assertFormat(format: string, value: string, path: string): void {
+  switch (format) {
+    case "parley-vous-absolute-path":
+      if (!value.startsWith("/")) {
+        throw Error(
+          `Schema violation at ${path}: expected absolute path, got ${JSON.stringify(value)}`,
+        );
+      }
+      return;
+    case "parley-vous-sha256":
+      if (!/^[0-9a-f]{64}$/.test(value)) {
+        throw Error(`Schema violation at ${path}: expected 64-hex sha256`);
+      }
+      return;
+    case "parley-vous-code":
+      if (!/^[a-z0-9][a-z0-9._-]*$/.test(value)) {
+        throw Error(`Schema violation at ${path}: invalid parley-vous code`);
+      }
+      return;
+    case "json-pointer":
+      if (value !== "" && !value.startsWith("/")) {
+        throw Error(`Schema violation at ${path}: invalid json-pointer`);
+      }
+      return;
+    default:
+      return;
+  }
+}
+
+function matchesJsonSchema(schema: JsonSchemaNode, value: unknown): boolean {
+  try {
+    assertMatchesJsonSchema(schema, value, "$");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function assertMatchesJsonSchema(
@@ -42,11 +104,37 @@ function assertMatchesJsonSchema(
       `Schema violation at ${path}: value ${JSON.stringify(value)} not in enum`,
     );
   }
+  if (schema.not && matchesJsonSchema(schema.not, value)) {
+    throw Error(`Schema violation at ${path}: value matched forbidden schema`);
+  }
+  if (
+    schema.anyOf &&
+    !schema.anyOf.some((branch) => matchesJsonSchema(branch, value))
+  ) {
+    throw Error(
+      `Schema violation at ${path}: value did not satisfy anyOf constraint`,
+    );
+  }
+  if (schema.type === "boolean") {
+    if (typeof value !== "boolean") {
+      throw Error(`Schema violation at ${path}: expected boolean`);
+    }
+    return;
+  }
   if (schema.type === "object") {
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       throw Error(`Schema violation at ${path}: expected object`);
     }
     const obj = value as Record<string, unknown>;
+    const entries = Object.entries(obj);
+    if (
+      schema.minProperties !== undefined &&
+      entries.length < schema.minProperties
+    ) {
+      throw Error(
+        `Schema violation at ${path}: expected at least ${schema.minProperties} properties`,
+      );
+    }
     for (const key of schema.required ?? []) {
       if (!(key in obj)) {
         throw Error(
@@ -55,7 +143,7 @@ function assertMatchesJsonSchema(
       }
     }
     const props = schema.properties ?? {};
-    for (const [key, propVal] of Object.entries(obj)) {
+    for (const [key, propVal] of entries) {
       const propSchema = props[key];
       if (propSchema) {
         assertMatchesJsonSchema(propSchema, propVal, `${path}.${key}`);
@@ -70,6 +158,11 @@ function assertMatchesJsonSchema(
   if (schema.type === "array") {
     if (!Array.isArray(value)) {
       throw Error(`Schema violation at ${path}: expected array`);
+    }
+    if (schema.minItems !== undefined && value.length < schema.minItems) {
+      throw Error(
+        `Schema violation at ${path}: expected at least ${schema.minItems} items`,
+      );
     }
     if (schema.items) {
       for (let i = 0; i < value.length; i += 1) {
@@ -87,6 +180,11 @@ function assertMatchesJsonSchema(
         `Schema violation at ${path}: expected integer >= ${schema.minimum}`,
       );
     }
+    if (schema.maximum !== undefined && value > schema.maximum) {
+      throw Error(
+        `Schema violation at ${path}: expected integer <= ${schema.maximum}`,
+      );
+    }
     return;
   }
   if (schema.type === "string") {
@@ -97,6 +195,9 @@ function assertMatchesJsonSchema(
       throw Error(
         `Schema violation at ${path}: expected string length >= ${schema.minLength}`,
       );
+    }
+    if (schema.format) {
+      assertFormat(schema.format, value, path);
     }
   }
 }
@@ -114,7 +215,10 @@ const baseRecordSchema = z
 const receiptHeadSchema = baseRecordSchema.extend({
   event: z.literal("receipt.head"),
   tool: z.string().min(1),
+  v: z.string().min(1),
+  argv: z.array(z.string()),
   resolved: z.record(z.string(), z.unknown()),
+  inputs: z.array(z.record(z.string(), z.unknown())),
   _schema: z
     .object({
       id: z.literal("parley-vous.receipt.head"),
@@ -143,6 +247,8 @@ const snapshotRecordSchema = baseRecordSchema.extend({
 const endRecordSchema = baseRecordSchema.extend({
   event: z.literal("end"),
   status: z.number().int().nonnegative(),
+  receipt: z.string().min(2),
+  redacted: z.boolean(),
   _schema: z
     .object({
       id: z.literal("parley-vous.end"),
@@ -155,11 +261,13 @@ function validateEvidenceRecord(raw: unknown) {
   const base = baseRecordSchema.parse(raw);
   switch (base.event) {
     case "receipt.head":
+      assertMatchesJsonSchema(receiptHeadJsonSchema, raw, "$");
       return receiptHeadSchema.parse(raw);
     case "result":
       assertMatchesJsonSchema(snapshotSchema as JsonSchemaNode, raw, "$");
       return snapshotRecordSchema.parse(raw);
     case "end":
+      assertMatchesJsonSchema(endJsonSchema, raw, "$");
       return endRecordSchema.parse(raw);
     default:
       throw Error(`Invalid evidence event: ${base.event}`);

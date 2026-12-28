@@ -61,6 +61,17 @@ fn snapshot_schema_ref_and_embedded_json_match_v1_1_0() {
     assert_eq!(GhWaitSnapshot::SCHEMA_ID, "gh-wait.snapshot");
     assert_eq!(GhWaitSnapshot::SCHEMA_VERSION, "1.1.0");
 
+    let repo_schema = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/gh-wait-schema/schemas/gh-wait.snapshot.schema.json");
+    if repo_schema.exists() {
+        let canonical =
+            std::fs::read_to_string(&repo_schema).expect("monorepo schema JSON must be readable");
+        assert_eq!(
+            SNAPSHOT_SCHEMA_JSON, canonical,
+            "crates/gh-wait-schema/schemas/gh-wait.snapshot.schema.json drifted from packages/gh-wait-schema/schemas/gh-wait.snapshot.schema.json"
+        );
+    }
+
     let schema: Value =
         serde_json::from_str(SNAPSHOT_SCHEMA_JSON).expect("embedded schema JSON must parse");
     assert_eq!(

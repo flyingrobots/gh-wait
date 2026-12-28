@@ -26,6 +26,12 @@ export const CARGO_LOCK = "Cargo.lock" as const;
 
 export const INTERNAL_DEPS = ["@flyingrobots/gh-wait-schema"] as const;
 
+export const CARGO_INTERNAL_DEPS = [
+  "gh-wait-schema",
+  "gh-wait-domain",
+  "gh-wait-adapters",
+] as const;
+
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
 export interface VersionProblem {
@@ -63,20 +69,47 @@ function readCargoWorkspaceVersion(root: string): string | undefined {
   return typeof pkg.version === "string" ? pkg.version : undefined;
 }
 
+function readCargoWorkspaceDeps(
+  root: string,
+): Record<string, string> | undefined {
+  const cargoPath = join(root, CARGO_MANIFEST);
+  if (!existsSync(cargoPath)) {
+    return undefined;
+  }
+  const parsed: unknown = Bun.TOML.parse(readFileSync(cargoPath, "utf8"));
+  if (!isRecord(parsed)) return undefined;
+  const workspace = parsed.workspace;
+  if (!isRecord(workspace)) return undefined;
+  const deps = workspace.dependencies;
+  if (!isRecord(deps)) return undefined;
+  const out: Record<string, string> = {};
+  for (const name of CARGO_INTERNAL_DEPS) {
+    const entry = deps[name];
+    if (isRecord(entry) && typeof entry.version === "string") {
+      out[name] = entry.version;
+    }
+  }
+  return out;
+}
+
 function updateCargoWorkspaceVersion(root: string, version: string): void {
   const cargoPath = join(root, CARGO_MANIFEST);
   const content = readFileSync(cargoPath, "utf8");
   const lines = content.split("\n");
-  let inWorkspacePackage = false;
+  let section = "";
   let replaced = false;
 
   const updated = lines.map((line) => {
     const trimmed = line.trim();
     if (trimmed.startsWith("[")) {
-      inWorkspacePackage = trimmed === "[workspace.package]";
+      section = trimmed;
       return line;
     }
-    if (inWorkspacePackage && !replaced && /^version\s*=/.test(trimmed)) {
+    if (
+      section === "[workspace.package]" &&
+      !replaced &&
+      /^version\s*=/.test(trimmed)
+    ) {
       const nextLine = line.replace(
         /version\s*=\s*(?:"[^"]*"|'[^']*')/,
         `version = "${version}"`,
@@ -84,6 +117,16 @@ function updateCargoWorkspaceVersion(root: string, version: string): void {
       if (nextLine !== line || trimmed === `version = "${version}"`) {
         replaced = true;
         return nextLine;
+      }
+    }
+    if (section === "[workspace.dependencies]") {
+      for (const dep of CARGO_INTERNAL_DEPS) {
+        if (new RegExp(`^${dep}\\s*=`).test(trimmed)) {
+          return line.replace(
+            /version\s*=\s*(?:"[^"]*"|'[^']*')/,
+            `version = "${version}"`,
+          );
+        }
       }
     }
     return line;
@@ -218,6 +261,19 @@ export function checkLockstep(root: string): VersionProblem[] {
       path: CARGO_MANIFEST,
       problem: `[workspace.package] version ${JSON.stringify(cargoVersion)} does not match root lock-step version ${JSON.stringify(expected)}`,
     });
+  }
+
+  const cargoDeps = readCargoWorkspaceDeps(root);
+  if (cargoDeps !== undefined) {
+    for (const dep of CARGO_INTERNAL_DEPS) {
+      const spec = cargoDeps[dep];
+      if (spec !== expected) {
+        problems.push({
+          path: CARGO_MANIFEST,
+          problem: `[workspace.dependencies] ${dep} version ${JSON.stringify(spec)} does not match root lock-step version ${JSON.stringify(expected)}`,
+        });
+      }
+    }
   }
 
   const lockPackages = readCargoLockWorkspacePackages(root);

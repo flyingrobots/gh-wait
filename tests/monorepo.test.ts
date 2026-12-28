@@ -99,6 +99,19 @@ describe("monorepo lock-step versioning and shared schema package", () => {
         "Cargo.toml",
         "packages/gh-wait-schema/jsr.json",
       ]);
+
+      // Also catch drift in [workspace.dependencies] internal crate versions.
+      setLockstep(dir, "0.2.0");
+      expect(checkLockstep(dir)).toEqual([]);
+      const driftedDep = readFileSync(cargoPath, "utf8").replace(
+        'gh-wait-schema = { version = "0.2.0"',
+        'gh-wait-schema = { version = "0.1.0"',
+      );
+      writeFileSync(cargoPath, driftedDep, "utf8");
+      const depProblems = checkLockstep(dir);
+      expect(depProblems.length).toBe(1);
+      expect(depProblems[0]?.path).toBe("Cargo.toml");
+      expect(depProblems[0]?.problem).toContain("gh-wait-schema");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

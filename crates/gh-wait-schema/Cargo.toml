@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["github", "cli", "schema", "parley-vous", "json-schema"]
+categories = ["command-line-interface", "development-tools", "encoding"]
+exclude = ["tests/**"]
 
 [dependencies]
 serde = { version = "1", default-features = false, features = ["std", "derive"] }

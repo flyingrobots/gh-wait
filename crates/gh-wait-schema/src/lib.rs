@@ -71,8 +71,7 @@ pub const SNAPSHOT_SCHEMA_REF: (&str, &str) =
     (GhWaitSnapshot::SCHEMA_ID, GhWaitSnapshot::SCHEMA_VERSION);
 
 /// Embedded Draft 2020-12 JSON Schema for `gh-wait.snapshot` v1.1.0.
-pub const SNAPSHOT_SCHEMA_JSON: &str =
-    include_str!("../../../packages/gh-wait-schema/schemas/gh-wait.snapshot.schema.json");
+pub const SNAPSHOT_SCHEMA_JSON: &str = include_str!("../schemas/gh-wait.snapshot.schema.json");
 
 /// Constructs the canonical [`SchemaRef`] for `gh-wait.snapshot` v1.1.0.
 pub fn snapshot_schema_ref() -> SchemaRef {

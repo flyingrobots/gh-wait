@@ -9,14 +9,20 @@ description: Wait on a GitHub pull request's CI checks or bot review with gh-wai
 
 ## Before the first wait
 
-Run `command -v gh-wait`. If it prints nothing, gh-wait is not installed. Install it with Bun and Git available:
+Run `command -v gh-wait`. If it prints nothing, gh-wait is not installed. Install it with Rust/Cargo and Git available:
 
 ```sh
 git clone https://github.com/flyingrobots/gh-wait.git
 cd gh-wait && ./install.sh
 ```
 
-The installer puts standalone binaries in `~/.gh-wait/bin` and links them from `~/.local/bin`; if that directory is not on `PATH`, it prints the `export` line to add. `gh` must be authenticated with read access, and `gh event listen --help` must work (it is a preview command of the GitHub CLI).
+Or install the standalone binary directly with Cargo:
+
+```sh
+cargo install gh-wait
+```
+
+The installer builds standalone Rust binaries into `~/.gh-wait/bin` and links them from `~/.local/bin`; if that directory is not on `PATH`, it prints the `export` line to add. `gh` must be authenticated with read access, and `gh event listen --help` must work (it is a preview command of the GitHub CLI).
 
 ## Pin the commit
 

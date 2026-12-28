@@ -11,16 +11,23 @@ Event-driven waiter for GitHub pull request checks and reviews, pinned to a sing
 
 ## Prerequisites
 
-- **Runtime**: Node `>=22` (for npm packages) or Bun `1.4.3` (for source checkout / `install.sh`)
+- **Rust / Cargo** (`>=1.100`, pinned by `rust-toolchain.toml`): for `cargo install gh-wait` or `./install.sh`
+- **Node** (`>=22`, optional): for the npm packages; **Bun** (`>=1.4.3`, optional): for TypeScript fixture runs
 - **GitHub CLI**: `gh` authenticated with read access and `gh event listen` support (not required for offline fixture runs or `gh-wait-view`)
 
 ## Quick Start
 
-### Option 1: Standalone binaries (`install.sh`, macOS / Linux)
+### Option 1: Standalone native binaries (`install.sh`, macOS / Linux)
 
-See [install, upgrade and uninstall](docs/topics/install/README.md) to compile standalone `gh-wait` and `gh-wait-view` binaries and install the agent skill.
+See [install, upgrade and uninstall](docs/topics/install/README.md) to compile standalone Rust `gh-wait` and `gh-wait-view` binaries with Cargo and install the agent skill.
 
-### Option 2: npm packages (Node `>=22`, no Bun required)
+### Option 2: Cargo (`crates.io`, no Node or Bun required)
+
+```sh
+cargo install gh-wait gh-wait-view
+```
+
+### Option 3: npm packages (Node `>=22`, no Bun required)
 
 ```sh
 npm install -g @flyingrobots/gh-wait @flyingrobots/gh-wait-view
@@ -42,7 +49,7 @@ gh-wait review https://github.com/OWNER/REPO/pull/123 \
   --by "coderabbitai[bot]"
 ```
 
-### Option 3: Local checkout with Bun (offline fixture smoke test)
+### Option 4: Local checkout with Bun (offline fixture smoke test)
 
 ```sh
 git clone --depth=1 https://github.com/flyingrobots/gh-wait.git
@@ -71,7 +78,19 @@ bun packages/gh-wait-view/src/main.ts --history "${demo:?run the fixture first}/
   --dag docs/examples/tasks.json --focus 'example/widgets#1'
 ```
 
-## Packages
+## Crates and Packages
+
+### Rust crates (`crates.io`)
+
+| Crate | Role |
+| --- | --- |
+| [`gh-wait`](crates/gh-wait-cli/README.md) | `gh-wait` standalone CLI binary (`checks`, `review`, `run`, `commit`, `tag`) |
+| [`gh-wait-view`](crates/gh-wait-view/README.md) | `gh-wait-view` standalone offline TUI history + DAG viewer |
+| [`gh-wait-adapters`](crates/gh-wait-adapters/README.md) | Tokio IO, `gh` CLI, OS signal/clock, and Parley-vous `1.0.0` writer adapters |
+| [`gh-wait-domain`](crates/gh-wait-domain/README.md) | Pure zero-IO hexagonal wait state machines, ETA, and view model |
+| [`gh-wait-schema`](crates/gh-wait-schema/README.md) | Shared Wesley-generated Rust types, CLI parser, and embedded JSON Schema |
+
+### npm packages
 
 | Package | Role |
 | --- | --- |

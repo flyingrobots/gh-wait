@@ -1,20 +1,24 @@
 [package]
-name = "gh-wait-cli"
-description = "Command-line composition root for the gh-wait binary"
+name = "gh-wait"
+description = "Event-driven, commit-pinned waiter for GitHub PR checks, reviews, runs, commits, and tags"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["github", "cli", "ci", "pull-request", "parley-vous"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["tests/**"]
 
 [[bin]]
 name = "gh-wait"
 path = "src/main.rs"
 
 [dependencies]
-gh-wait-adapters = { path = "../gh-wait-adapters" }
-gh-wait-domain = { path = "../gh-wait-domain" }
-gh-wait-schema = { path = "../gh-wait-schema" }
+gh-wait-adapters = { workspace = true }
+gh-wait-domain = { workspace = true }
+gh-wait-schema = { workspace = true }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "signal", "time"] }
 

@@ -4,27 +4,71 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 // Every installer test runs install.sh against a temporary HOME, prefix and
-// bin directory. PATH holds only system directories, Bun and a per-test fake
-// bin directory, so a real sync-agents or gh on this machine is never reached.
+// bin directory. PATH holds only system directories, a minimal Rust toolchain
+// symlink directory (cargo, rustc, rustup) and a per-test fake bin directory,
+// so neither Bun nor a real sync-agents or gh on this machine is reached.
 export const repo = resolve(".");
 export const installer = join(repo, "install.sh");
+
+function resolveTool(name: string): string {
+  const found = Bun.which(name);
+  if (!found) {
+    throw new Error(`installer test requires ${name} on PATH`);
+  }
+  return found;
+}
+
+export const realCargo = resolveTool("cargo");
+const realRustc = resolveTool("rustc");
+const realRustup = Bun.which("rustup");
+const hostCargoHome = process.env.CARGO_HOME ?? join(homedir(), ".cargo");
+const hostRustupHome = process.env.RUSTUP_HOME ?? join(homedir(), ".rustup");
+
+let ownedTargetDir: string | undefined;
+function sharedTargetDir(): string {
+  if (process.env.CARGO_TARGET_DIR) {
+    return process.env.CARGO_TARGET_DIR;
+  }
+  if (!ownedTargetDir) {
+    ownedTargetDir = realpathSync(
+      mkdtempSync(join(tmpdir(), "gh-wait-install-target-")),
+    );
+    process.on("exit", () => {
+      if (ownedTargetDir) {
+        rmSync(ownedTargetDir, { recursive: true, force: true });
+      }
+    });
+  }
+  return ownedTargetDir;
+}
 
 export function sandbox() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "gh-wait-install-")));
   const home = join(root, "home");
   const fakebin = join(root, "fakebin");
+  const toolbin = join(root, "toolbin");
   mkdirSync(home);
   mkdirSync(fakebin);
-  const env = {
+  mkdirSync(toolbin);
+  symlinkSync(realCargo, join(toolbin, "cargo"));
+  symlinkSync(realRustc, join(toolbin, "rustc"));
+  if (realRustup) {
+    symlinkSync(realRustup, join(toolbin, "rustup"));
+  }
+  const env: Record<string, string> = {
     HOME: home,
     XDG_STATE_HOME: join(root, "state"),
-    PATH: [fakebin, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
+    CARGO_HOME: hostCargoHome,
+    RUSTUP_HOME: hostRustupHome,
+    CARGO_TARGET_DIR: sharedTargetDir(),
+    PATH: [fakebin, toolbin, "/usr/bin", "/bin"].join(":"),
   };
   return {
     root,

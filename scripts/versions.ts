@@ -44,6 +44,7 @@ interface PackageJson {
   version?: string;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
+  imports?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -253,6 +254,16 @@ export function checkLockstep(root: string): VersionProblem[] {
         problem: `version ${JSON.stringify(manifest.version)} does not match root lock-step version ${JSON.stringify(expected)}`,
       });
     }
+    for (const dep of INTERNAL_DEPS) {
+      const spec = manifest.imports?.[dep];
+      const expectedImport = `jsr:${dep}@^${expected}`;
+      if (spec !== undefined && spec !== expectedImport) {
+        problems.push({
+          path: rel,
+          problem: `import ${dep} is ${JSON.stringify(spec)}, expected lock-step ${JSON.stringify(expectedImport)}`,
+        });
+      }
+    }
   }
 
   const cargoVersion = readCargoWorkspaceVersion(root);
@@ -315,6 +326,13 @@ export function setLockstep(root: string, version: string): string[] {
       for (const dep of INTERNAL_DEPS) {
         if (dep in pkg.devDependencies) {
           pkg.devDependencies[dep] = version;
+        }
+      }
+    }
+    if (pkg.imports) {
+      for (const dep of INTERNAL_DEPS) {
+        if (dep in pkg.imports) {
+          pkg.imports[dep] = `jsr:${dep}@^${version}`;
         }
       }
     }

@@ -301,6 +301,7 @@ jobs:
           DRY_RUN: ${{ needs.verify-version.outputs.dry_run }}
           RELEASE_REF: ${{ github.ref }}
           RELEASE_TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           (
@@ -313,6 +314,7 @@ jobs:
             cat release-artifacts/SHA256SUMS.txt
           else
             gh release create "${RELEASE_TAG}" \
+              --repo "${{ github.repository }}" \
               release-artifacts/*.tar.gz \
               release-artifacts/SHA256SUMS.txt \
               --title "gh-wait ${RELEASE_TAG}" \

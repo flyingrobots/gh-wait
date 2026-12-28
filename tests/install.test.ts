@@ -334,25 +334,28 @@ function committedCheckout(s: ReturnType<typeof sandbox>) {
     "#!/bin/bash",
     '[[ "$1" == build ]] || exit 0',
     'target_dir=""',
+    'target=""',
     "bins=()",
     "while [[ $# -gt 0 ]]; do",
     '  case "$1" in',
     '    --target-dir) target_dir="$2"; shift ;;',
+    '    --target) target="$2"; shift ;;',
     '    --bin) bins+=("$2"); shift ;;',
     "  esac",
     "  shift",
     "done",
     '[[ -n "$target_dir" ]] || { echo "missing --target-dir" >&2; exit 1; }',
     `printf '%s\\n' "\${CARGO_ENCODED_RUSTFLAGS:-}" > '${flagsLog}'`,
-    'mkdir -p "$target_dir/release"',
+    'out_dir="$target_dir/${target:+$target/}release"',
+    'mkdir -p "$out_dir"',
     'echo scrap > "$target_dir/.build-artifact"',
     'for name in "${bins[@]}"; do',
     `  echo "$name" >> '${log}'`,
-    '  cat > "$target_dir/release/$name" <<EOF',
+    '  cat > "$out_dir/$name" <<EOF',
     "#!/bin/sh",
     'echo \'$name "tool":"$name"\'',
     "EOF",
-    '  chmod +x "$target_dir/release/$name"',
+    '  chmod +x "$out_dir/$name"',
     "done",
   ]);
   const git = (...args: string[]) => {
@@ -606,3 +609,27 @@ it("rejects an unknown option and an unknown skill mode", () => {
     s.done();
   }
 });
+
+it("installs cleanly when CARGO_BUILD_TARGET is configured for the host target", () => {
+  const s = sandbox();
+  try {
+    const rustcOut = Bun.spawnSync(["rustc", "-vV"], {
+      stdin: "ignore",
+    }).stdout.toString();
+    const hostLine = rustcOut
+      .split("\n")
+      .find((line) => line.startsWith("host: "));
+    const hostTriple = hostLine?.slice("host: ".length).trim();
+    expect(hostTriple).toBeTruthy();
+
+    const r = s.run(["--skill=none"], undefined, {
+      CARGO_TARGET_DIR: join(s.root, "fresh-target"),
+      CARGO_BUILD_TARGET: hostTriple!,
+    });
+    expect(r.status).toBe(0);
+    expect(existsSync(join(s.bin, "gh-wait"))).toBe(true);
+    expect(existsSync(join(s.bin, "gh-wait-view"))).toBe(true);
+  } finally {
+    s.done();
+  }
+}, 120000);

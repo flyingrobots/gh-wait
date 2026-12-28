@@ -6,8 +6,11 @@ import {
 } from "node:child_process";
 import {
   accessSync,
+  closeSync,
   constants as fsConstants,
   existsSync,
+  openSync,
+  readSync,
   realpathSync,
   statSync,
 } from "node:fs";
@@ -119,6 +122,40 @@ function resolveFromPlatformPackage(
   }
 }
 
+const SHIM_SHEBANG_RE =
+  /^#!\s*(?:\/usr\/bin\/env\s+(?:-S\s+)?(?:node|bun|deno)\b|\/\S+\/(?:node|bun|deno)\b)/;
+const JS_TS_EXT_RE = /\.(?:[cm]?js|[cm]?ts)$/i;
+
+function isCompatibilityShim(candidatePath: string): boolean {
+  if (JS_TS_EXT_RE.test(candidatePath)) {
+    return true;
+  }
+  let fd: number | undefined;
+  try {
+    fd = openSync(candidatePath, "r");
+    const buf = new Uint8Array(512);
+    const bytesRead = readSync(fd, buf, 0, buf.length, 0);
+    const head = new TextDecoder().decode(buf.subarray(0, bytesRead));
+    if (SHIM_SHEBANG_RE.test(head)) {
+      return true;
+    }
+    return (
+      head.includes("@flyingrobots/gh-wait-compat-shim") ||
+      head.includes("@flyingrobots/gh-wait-view-compat-shim")
+    );
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore close error on read-only probe.
+      }
+    }
+  }
+}
+
 function resolveFromPath(
   pathValue: string | undefined,
   binaryFile: string,
@@ -137,6 +174,9 @@ function resolveFromPath(
     }
     const real = safeRealpath(candidate);
     if (real && excludedRealPaths.has(real)) {
+      continue;
+    }
+    if (isCompatibilityShim(real ?? candidate)) {
       continue;
     }
     return candidate;

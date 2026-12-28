@@ -252,6 +252,11 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
       .split(/\s+/)
       .filter(Boolean);
     expect(jsrList).toEqual([...PACKAGES]);
+
+    // GitHub Release creation must pass explicit repo context (job has no git checkout).
+    const releaseSection = workflow.slice(workflow.indexOf("publish-release:"));
+    expect(releaseSection).toContain("GH_REPO: ${{ github.repository }}");
+    expect(releaseSection).toContain('--repo "${{ github.repository }}"');
   });
 
   test("tag verification fails fast on mismatched tags or drifted Cargo.toml / jsr.json manifests", () => {
@@ -293,6 +298,35 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
       expect(jsrDrift.some((p) => p.path === "packages/gh-wait/jsr.json")).toBe(
         true,
       );
+
+      // setLockstep must update internal JSR schema imports alongside version,
+      // and checkLockstep must reject drifted JSR imports.
+      setLockstep(dir, "0.2.0");
+      expect(checkTagMatch(dir, "v0.2.0")).toEqual([]);
+      for (const rel of [
+        "packages/gh-wait/jsr.json",
+        "packages/gh-wait-view/jsr.json",
+      ]) {
+        const parsed = JSON.parse(readFileSync(join(dir, rel), "utf8")) as {
+          imports?: Record<string, string>;
+        };
+        expect(parsed.imports?.["@flyingrobots/gh-wait-schema"]).toBe(
+          "jsr:@flyingrobots/gh-wait-schema@^0.2.0",
+        );
+      }
+      writeFileSync(
+        jsrPath,
+        readFileSync(jsrPath, "utf8").replace(
+          "jsr:@flyingrobots/gh-wait-schema@^0.2.0",
+          "jsr:@flyingrobots/gh-wait-schema@^0.1.0",
+        ),
+        "utf8",
+      );
+      const jsrImportDrift = checkLockstep(dir);
+      expect(
+        jsrImportDrift.some((p) => p.path === "packages/gh-wait/jsr.json"),
+      ).toBe(true);
+      setLockstep(dir, "0.1.0");
 
       // CLI --check-tag exits 0 on match and 1 on mismatch.
       const okRes = spawnSync(

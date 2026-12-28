@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @flyingrobots/gh-wait-compat-shim
 import {
   BinaryNotFoundError,
   MISSING_BINARY_EXIT_CODE,

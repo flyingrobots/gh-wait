@@ -456,6 +456,12 @@ else
   encoded_rustflags="$remap_flag"
 fi
 
+BUILD_TARGET="${CARGO_BUILD_TARGET:-}"
+if [[ -z "$BUILD_TARGET" ]]; then
+  BUILD_TARGET="$(rustc -vV 2>/dev/null | awk '/^host: / { print $2 }')"
+fi
+[[ -n "$BUILD_TARGET" ]] || die "could not determine Rust host target via rustc -vV"
+
 (
   cd "$REPO_DIR" &&
     CARGO_ENCODED_RUSTFLAGS="$encoded_rustflags" \
@@ -464,13 +470,14 @@ fi
       --release \
       --locked \
       --quiet \
+      --target "$BUILD_TARGET" \
       --target-dir "$BUILD_TARGET_DIR" \
       --bin gh-wait \
       --bin gh-wait-view \
       </dev/null >/dev/null
 )
 for name in "${BINARIES[@]}"; do
-  cp "$BUILD_TARGET_DIR/release/$name" "$STAGE/bin/$name"
+  cp "$BUILD_TARGET_DIR/$BUILD_TARGET/release/$name" "$STAGE/bin/$name"
   chmod 755 "$STAGE/bin/$name"
 done
 rm -rf "$BUILD"

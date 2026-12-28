@@ -515,4 +515,75 @@ describe("isolated npm consumer installation on Node 22+ (#21, #54)", () => {
       }
     }
   }, 60_000);
+
+  test("compatibility shims skip other Node shims on PATH instead of recursing (#54)", async () => {
+    const { resolveGhWaitBinary, BinaryNotFoundError } =
+      await import("../packages/gh-wait/src/launcher.ts");
+    const {
+      resolveGhWaitViewBinary,
+      BinaryNotFoundError: ViewBinaryNotFoundError,
+    } = await import("../packages/gh-wait-view/src/launcher.ts");
+
+    const work = mkdtempSync(join(tmpdir(), "gh-wait-shim-skip-"));
+    try {
+      const localBin = join(work, "local-bin");
+      const globalBin = join(work, "global-bin");
+      const nativeBin = join(work, "native-bin");
+      mkdirSync(localBin);
+      mkdirSync(globalBin);
+      mkdirSync(nativeBin);
+
+      for (const binName of ["gh-wait", "gh-wait-view"]) {
+        // Two distinct JS compatibility shims (e.g. local + global npm install).
+        for (const dir of [localBin, globalBin]) {
+          const shim = join(dir, binName);
+          writeFileSync(
+            shim,
+            `#!/usr/bin/env node\n// @flyingrobots/${binName}-compat-shim\nprocess.exit(0);\n`,
+            "utf8",
+          );
+          chmodSync(shim, 0o755);
+        }
+        // Real native binary (simulated executable without Node shebang) later on PATH.
+        const nativeExe = join(nativeBin, binName);
+        writeFileSync(nativeExe, "#!/bin/sh\necho native\n", "utf8");
+        chmodSync(nativeExe, 0o755);
+      }
+
+      const envWithNative = {
+        PATH: `${localBin}:${globalBin}:${nativeBin}`,
+      };
+      expect(
+        resolveGhWaitBinary({
+          env: envWithNative,
+          currentScriptPath: join(localBin, "gh-wait"),
+        }).path,
+      ).toBe(join(nativeBin, "gh-wait"));
+      expect(
+        resolveGhWaitViewBinary({
+          env: envWithNative,
+          currentScriptPath: join(localBin, "gh-wait-view"),
+        }).path,
+      ).toBe(join(nativeBin, "gh-wait-view"));
+
+      // Without the native binary, both shims are skipped and BinaryNotFoundError is thrown.
+      const envOnlyShims = {
+        PATH: `${localBin}:${globalBin}`,
+      };
+      expect(() =>
+        resolveGhWaitBinary({
+          env: envOnlyShims,
+          currentScriptPath: join(localBin, "gh-wait"),
+        }),
+      ).toThrow(BinaryNotFoundError);
+      expect(() =>
+        resolveGhWaitViewBinary({
+          env: envOnlyShims,
+          currentScriptPath: join(localBin, "gh-wait-view"),
+        }),
+      ).toThrow(ViewBinaryNotFoundError);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
 });

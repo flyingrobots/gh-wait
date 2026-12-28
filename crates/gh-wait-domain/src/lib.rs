@@ -13,6 +13,8 @@ pub mod clock;
 pub mod commit_wait;
 pub mod eta;
 pub mod listen;
+pub mod orchestrator;
+pub mod ports;
 pub mod run_wait;
 pub mod tag_wait;
 pub mod view;
@@ -20,6 +22,14 @@ pub mod wait;
 
 pub use commit_wait::{
     CommitCheck, CommitSnapshot, CommitTarget, CommitValidationError, decide_commit,
+};
+pub use orchestrator::{
+    COMMIT_RECONCILE_TIMEOUT, WATCHDOG_INTERVAL, WaitReport, wait_commit, wait_pr, wait_run,
+    wait_tag,
+};
+pub use ports::{
+    ClockPort, CommitPort, NoopSignal, ParleyDiagnostic, ParleySinkPort, PortError, PrEventStream,
+    PullRequestPort, RunPort, SignalPort, SnapshotPayload, TagPort,
 };
 pub use run_wait::{RunSnapshot, RunTarget, RunValidationError, decide_run};
 pub use tag_wait::{TagSnapshot, TagTarget, TagValidationError, decide_tag};

@@ -43,8 +43,8 @@ Zero publishable packages declare `github:` runtime dependencies.
 
 ## Hermetic Wesley regeneration proof (`#18`)
 
-Both GraphQL SDLs (`spec/gh-wait.graphql` and `spec/gh-wait-cli.graphql`) regenerate deterministically inside `spec/generate/Dockerfile` using pinned `wesley@0.3.0-alpha.4`, `wesley-parley-vous@0.1.0-alpha.3`, and `wesley-cli@d64d694d`:
+Both GraphQL SDLs (`spec/gh-wait.graphql` and `spec/gh-wait-cli.graphql`) regenerate deterministically inside `spec/generate/Dockerfile` using pinned `wesley@0.3.0-alpha.4`, `wesley-parley-vous@0.1.0-alpha.3`, and `wesley-cli@d64d694d`, emitting Draft 2020-12 JSON Schemas, TypeScript bindings and CLI parser (`packages/gh-wait-schema/`), and Rust message types and standalone CLI parser (`crates/gh-wait-schema/src/generated/`):
 
 - **CI proof**: The `Verify generated schemas` job in `.github/workflows/ci.yml` executes `bun run generate:check` on every pull request and push to `main` (green on PR #15 head `7a08a37`).
-- **Tamper & stale-output proof**: `tests/generate.test.ts` (`checkFresh flags hand-edited SDL, CLI SDL, schema, TypeScript, CLI parser, Dockerfile, config, and extra files`) mutates one byte in each generated artifact and injects an extra stale file in an isolated copy, verifying a named failure without mutating the source tree.
-- **Repeatability**: Two consecutive `bun run generate` invocations produce byte-identical inventories and SHA-256 digests in `packages/gh-wait-schema/schemas/manifest.json` and `packages/gh-wait-schema/src/generated/cli/cli.provenance.json`.
+- **Tamper & stale-output proof**: `tests/generate.test.ts` mutates one byte in each generated artifact (JSON Schema, TypeScript, CLI parser, and Rust `.rs` / provenance outputs) and injects unrecorded files in an isolated copy, verifying named failures without mutating the source tree.
+- **Repeatability**: Two consecutive `bun run generate` invocations produce byte-identical inventories and SHA-256 digests in `packages/gh-wait-schema/schemas/manifest.json`, `packages/gh-wait-schema/src/generated/cli/cli.provenance.json`, and `crates/gh-wait-schema/src/generated/cli/cli.provenance.json`.

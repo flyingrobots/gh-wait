@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 #
 # Hermetic Wesley toolchain image for gh-wait:
-#   1. `out` stage: generates JSON Schema, Parley-vous TypeScript types, and
-#      Wesley CLI TypeScript parser/types from spec/gh-wait.graphql and
-#      spec/gh-wait-cli.graphql completely offline (--network=none).
+#   1. `out` stage: generates JSON Schema, Parley-vous TypeScript and Rust
+#      message types, and Wesley CLI TypeScript and standalone Rust
+#      parser/types from spec/gh-wait.graphql and spec/gh-wait-cli.graphql
+#      completely offline (--network=none).
 #   2. `npm-build` stage: builds publishable npm packages using the same pinned
 #      Wesley toolchain + Bun + Node.
 #
@@ -33,14 +34,17 @@ WORKDIR /work
 COPY --from=spec --chown=generate gh-wait.graphql spec/gh-wait.graphql
 COPY --from=spec --chown=generate gh-wait-cli.graphql spec/gh-wait-cli.graphql
 # Hermetic from here: no network. Prove only loopback is present, lower the
-# Parley-vous SDL once, emit JSON Schema + TS message types, and emit the
-# shared Wesley CLI TypeScript parser/types from spec/gh-wait-cli.graphql.
+# Parley-vous SDL once, emit JSON Schema + TS/Rust message types, and emit the
+# shared Wesley CLI TypeScript and standalone Rust parser/types from
+# spec/gh-wait-cli.graphql.
 RUN --network=none test "$(ls /sys/class/net)" = lo \
- && mkdir -p out/schemas out/generated/cli \
+ && mkdir -p out/schemas out/generated/cli out/rust/cli \
  && wesley schema lower --schema spec/gh-wait.graphql --json > ir.json \
  && wesley-parley-vous json-schema --ir ir.json --out out/schemas \
  && wesley-parley-vous typescript --ir ir.json --out out/generated/messages.ts \
- && wesley-cli generate spec/gh-wait-cli.graphql --target typescript --out-dir out/generated/cli
+ && wesley-parley-vous rust --ir ir.json --out out/rust/messages.rs \
+ && wesley-cli generate spec/gh-wait-cli.graphql --target typescript --out-dir out/generated/cli \
+ && wesley-cli generate spec/gh-wait-cli.graphql --target rust --out-dir out/rust/cli
 
 FROM scratch AS out
 COPY --from=generate /work/out/ /

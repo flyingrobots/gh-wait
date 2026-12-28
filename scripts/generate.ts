@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
-// Generates gh-wait's JSON Schema, Parley-vous TypeScript message types, and
-// shared Wesley CLI TypeScript parser/types from spec/gh-wait.graphql and
-// spec/gh-wait-cli.graphql through the hermetic Docker image
-// spec/generate/Dockerfile, and checks that committed artifacts match.
+// Generates gh-wait's JSON Schema, Parley-vous TypeScript and Rust message
+// types, and shared Wesley CLI TypeScript and standalone Rust parser/types
+// from spec/gh-wait.graphql and spec/gh-wait-cli.graphql through the hermetic
+// Docker image spec/generate/Dockerfile, and checks that committed artifacts
+// match.
 //
 //   bun run generate                       build the hermetic image and write outputs + manifest
 //   bun run generate:check                 build the image and compare outputs byte-for-byte (CI)
@@ -30,6 +31,7 @@ export const DOCKERFILE = "spec/generate/Dockerfile";
 export const SCHEMAS_DIR = "packages/gh-wait-schema/schemas";
 export const MESSAGES_TS = "packages/gh-wait-schema/src/generated/messages.ts";
 export const CLI_DIR = "packages/gh-wait-schema/src/generated/cli";
+export const RUST_DIR = "crates/gh-wait-schema/src/generated";
 export const MANIFEST = "packages/gh-wait-schema/schemas/manifest.json";
 
 export interface Problem {
@@ -52,6 +54,7 @@ export interface Manifest {
   schemas: Record<string, string>;
   typescript: { path: string; sha256: string };
   cli: Record<string, string>;
+  rust: Record<string, string>;
 }
 
 export interface GeneratedOutput {
@@ -62,6 +65,7 @@ export interface GeneratedOutput {
   schemas: Record<string, Buffer>;
   typescript: Buffer;
   cli: Record<string, Buffer>;
+  rust: Record<string, Buffer>;
 }
 
 const REGEN = "run `bun run generate` and commit what it writes";
@@ -88,6 +92,10 @@ function isSymlink(root: string, relPath: string): boolean {
   }
 }
 
+function compareCodePoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function filesIn(
   dir: string,
   prefix: string,
@@ -97,7 +105,44 @@ function filesIn(
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && predicate(entry.name))
     .map((entry) => `${prefix}/${entry.name}`)
-    .sort();
+    .sort(compareCodePoints);
+}
+
+interface TreeScan {
+  files: string[];
+  symlinks: string[];
+}
+
+function scanDirectoryTree(
+  dir: string,
+  prefix: string,
+  predicate: (relPath: string) => boolean,
+): TreeScan {
+  const files: string[] = [];
+  const symlinks: string[] = [];
+  if (!existsSync(dir)) return { files, symlinks };
+
+  const visit = (absDir: string, relPrefix: string): void => {
+    const entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
+      compareCodePoints(a.name, b.name),
+    );
+    for (const entry of entries) {
+      const relPath = `${relPrefix}/${entry.name}`;
+      const absPath = join(absDir, entry.name);
+      if (entry.isSymbolicLink()) {
+        symlinks.push(relPath);
+      } else if (entry.isDirectory()) {
+        visit(absPath, relPath);
+      } else if (entry.isFile() && predicate(relPath)) {
+        files.push(relPath);
+      }
+    }
+  };
+
+  visit(dir, prefix);
+  files.sort(compareCodePoints);
+  symlinks.sort(compareCodePoints);
+  return { files, symlinks };
 }
 
 export function readConfig(root: string): GeneratorConfig {
@@ -129,7 +174,7 @@ export function readConfig(root: string): GeneratorConfig {
 
 function digestMap(files: Record<string, Buffer>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const key of Object.keys(files).sort()) {
+  for (const key of Object.keys(files).sort(compareCodePoints)) {
     out[key] = sha256(files[key]!);
   }
   return out;
@@ -144,6 +189,7 @@ export function buildManifest(output: GeneratedOutput): Manifest {
     schemas: digestMap(output.schemas),
     typescript: { path: MESSAGES_TS, sha256: sha256(output.typescript) },
     cli: digestMap(output.cli),
+    rust: digestMap(output.rust),
   };
 }
 
@@ -205,6 +251,71 @@ function checkDirectoryFiles(
   return problems;
 }
 
+function checkDirectoryTree(
+  root: string,
+  dirRel: string,
+  recorded: Record<string, string>,
+  predicate: (relPath: string) => boolean,
+  codePrefix: string,
+): Problem[] {
+  const problems: Problem[] = [];
+  if (isSymlink(root, dirRel)) {
+    return [
+      {
+        code: `${codePrefix}.symlink`,
+        path: dirRel,
+        problem: `generated directory must not be a symlink`,
+      },
+    ];
+  }
+  const scan = scanDirectoryTree(join(root, dirRel), dirRel, predicate);
+  const reportedSymlinks = new Set<string>();
+  for (const symPath of scan.symlinks) {
+    reportedSymlinks.add(symPath);
+    problems.push({
+      code: `${codePrefix}.symlink`,
+      path: symPath,
+      problem: `generated file must not be a symlink`,
+    });
+  }
+  const present = new Set(scan.files);
+  for (const [relPath, expectedDigest] of Object.entries(recorded)) {
+    if (reportedSymlinks.has(relPath)) continue;
+    if (isSymlink(root, relPath)) {
+      problems.push({
+        code: `${codePrefix}.symlink`,
+        path: relPath,
+        problem: `generated file must not be a symlink`,
+      });
+      continue;
+    }
+    const bytes = readBytes(root, relPath);
+    if (!bytes) {
+      problems.push({
+        code: `${codePrefix}.missing`,
+        path: relPath,
+        problem: `recorded in manifest but missing on disk; ${REGEN}`,
+      });
+    } else if (sha256(bytes) !== expectedDigest) {
+      problems.push({
+        code: `${codePrefix}.stale`,
+        path: relPath,
+        problem: `file does not match manifest (edited by hand or stale); ${REGEN}`,
+      });
+    }
+  }
+  for (const relPath of present) {
+    if (!(relPath in recorded)) {
+      problems.push({
+        code: `${codePrefix}.unrecorded`,
+        path: relPath,
+        problem: `file not recorded in manifest; ${REGEN}, or remove it`,
+      });
+    }
+  }
+  return problems;
+}
+
 export function checkFresh(root: string): Problem[] {
   const problems: Problem[] = [];
   const rawManifest = readBytes(root, MANIFEST);
@@ -223,7 +334,10 @@ export function checkFresh(root: string): Problem[] {
       typeof manifest.schemas !== "object" ||
       !manifest?.typescript?.sha256 ||
       !manifest?.cli ||
-      typeof manifest.cli !== "object"
+      typeof manifest.cli !== "object" ||
+      !manifest?.rust ||
+      typeof manifest.rust !== "object" ||
+      Array.isArray(manifest.rust)
     ) {
       throw new Error("incomplete");
     }
@@ -298,6 +412,10 @@ export function checkFresh(root: string): Problem[] {
 
   problems.push(
     ...checkDirectoryFiles(root, CLI_DIR, manifest.cli, () => true, "cli"),
+  );
+
+  problems.push(
+    ...checkDirectoryTree(root, RUST_DIR, manifest.rust, () => true, "rust"),
   );
 
   if (manifest.typescript.path !== MESSAGES_TS) {
@@ -408,7 +526,27 @@ export function runDockerGenerate(root: string): GeneratedOutput {
       cli[relPath] = readFileSync(join(outCliDir, name));
     }
 
-    return { sdl, cliSdl, dockerfile, generators, schemas, typescript, cli };
+    const outRustDir = join(outDir, "rust");
+    const rustScan = scanDirectoryTree(outRustDir, RUST_DIR, () => true);
+    if (rustScan.files.length === 0) {
+      throw new Error("generator produced no rust/** files");
+    }
+    const rust: Record<string, Buffer> = {};
+    for (const relPath of rustScan.files) {
+      const relInsideRust = relPath.slice(RUST_DIR.length + 1);
+      rust[relPath] = readFileSync(join(outRustDir, relInsideRust));
+    }
+
+    return {
+      sdl,
+      cliSdl,
+      dockerfile,
+      generators,
+      schemas,
+      typescript,
+      cli,
+      rust,
+    };
   } finally {
     rmSync(outDir, { recursive: true, force: true });
   }
@@ -461,6 +599,28 @@ export function compareGenerated(
     }
   }
 
+  const rustPresent = new Set(
+    scanDirectoryTree(join(root, RUST_DIR), RUST_DIR, () => true).files,
+  );
+  for (const [relPath, expectedBytes] of Object.entries(output.rust)) {
+    const actualBytes = readBytes(root, relPath);
+    if (!actualBytes || !actualBytes.equals(expectedBytes)) {
+      problems.push({
+        code: "rust.diff",
+        path: relPath,
+        problem: `committed file differs from hermetic generation; ${REGEN}`,
+      });
+    }
+    rustPresent.delete(relPath);
+  }
+  for (const extra of rustPresent) {
+    problems.push({
+      code: "rust.extra",
+      path: extra,
+      problem: `file exists on disk but is not produced by the SDL; ${REGEN}`,
+    });
+  }
+
   const actualTs = readBytes(root, MESSAGES_TS);
   if (!actualTs || !actualTs.equals(output.typescript)) {
     problems.push({
@@ -477,6 +637,7 @@ function writeGenerated(root: string, output: GeneratedOutput): Manifest {
   const manifest = buildManifest(output);
   mkdirSync(join(root, SCHEMAS_DIR), { recursive: true });
   mkdirSync(join(root, CLI_DIR), { recursive: true });
+  mkdirSync(join(root, RUST_DIR), { recursive: true });
   mkdirSync(dirname(join(root, MESSAGES_TS)), { recursive: true });
 
   for (const existing of filesIn(join(root, SCHEMAS_DIR), SCHEMAS_DIR, (n) =>
@@ -487,12 +648,24 @@ function writeGenerated(root: string, output: GeneratedOutput): Manifest {
   for (const existing of filesIn(join(root, CLI_DIR), CLI_DIR, () => true)) {
     if (!(existing in output.cli)) unlinkSync(join(root, existing));
   }
+  for (const existing of scanDirectoryTree(
+    join(root, RUST_DIR),
+    RUST_DIR,
+    () => true,
+  ).files) {
+    if (!(existing in output.rust)) unlinkSync(join(root, existing));
+  }
 
   for (const [relPath, bytes] of Object.entries(output.schemas)) {
     writeFileSync(join(root, relPath), bytes);
   }
   for (const [relPath, bytes] of Object.entries(output.cli)) {
     writeFileSync(join(root, relPath), bytes);
+  }
+  for (const [relPath, bytes] of Object.entries(output.rust)) {
+    const dest = join(root, relPath);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, bytes);
   }
   writeFileSync(join(root, MESSAGES_TS), output.typescript);
   writeFileSync(join(root, MANIFEST), formatManifest(manifest), "utf8");
@@ -557,6 +730,7 @@ function main(argv: string[]): number {
     ...Object.keys(manifest.schemas),
     MESSAGES_TS,
     ...Object.keys(manifest.cli),
+    ...Object.keys(manifest.rust),
     MANIFEST,
   ];
   console.log(

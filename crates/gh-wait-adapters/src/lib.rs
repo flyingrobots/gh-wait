@@ -4,3 +4,5 @@
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs, clippy::print_stdout, clippy::print_stderr, clippy::exit)]
+
+pub mod view_fs;

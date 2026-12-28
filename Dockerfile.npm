@@ -38,6 +38,7 @@ COPY spec ./spec
 COPY schemas ./schemas
 COPY scripts ./scripts
 COPY packages ./packages
+COPY crates/gh-wait-schema/src/generated ./crates/gh-wait-schema/src/generated
 
 RUN bun install --frozen-lockfile \
  && bun run versions:check \

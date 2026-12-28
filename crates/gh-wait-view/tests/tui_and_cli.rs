@@ -184,6 +184,79 @@ fn viewport_tracks_selected_node_vertically_and_horizontally() {
 }
 
 #[test]
+fn dag_connectors_follow_actual_edges_including_branches_and_skipped_layers() {
+    // #1 -> #3, #2 -> #4, #3 -> #4 (focus #4, depth 2).
+    // Layers are [#2, #1], [#3], [#4]; #2 must NOT connect into #3,
+    // and both #2 (skipped layer) and #3 connect into #4.
+    let skip_dag = r#"{
+      "nodes": [
+        { "id": "o/r#1", "title": "One", "state": "done" },
+        { "id": "o/r#2", "title": "Two", "state": "done" },
+        { "id": "o/r#3", "title": "Three", "state": "done" },
+        { "id": "o/r#4", "title": "Four", "state": "wip" }
+      ],
+      "edges": {
+        "declared": [
+          { "from": "o/r#1", "to": "o/r#3" },
+          { "from": "o/r#2", "to": "o/r#4" },
+          { "from": "o/r#3", "to": "o/r#4" }
+        ]
+      }
+    }"#;
+    let graph = parse_graph(skip_dag).expect("valid skip dag");
+    let mut model = ViewModel::new(
+        Feed {
+            graph: Some(graph),
+            stamp: "12:00:00".to_owned(),
+            rows: Vec::new(),
+            warnings: Vec::new(),
+        },
+        "o/r#4".to_owned(),
+        80,
+        32,
+    );
+    model.handle_key(key(KeyCode::Char('+'))); // depth 2
+    let screen = render_to_string(&model, 80, 32);
+    assert!(screen.contains("#1 done"), "screen:\n{screen}");
+    assert!(screen.contains("#2 done"), "screen:\n{screen}");
+    assert!(screen.contains("#3 done"), "screen:\n{screen}");
+    assert!(screen.contains("#4 wip"), "screen:\n{screen}");
+
+    // Branching fan-out: #1 -> #2 and #1 -> #3 must render two '▼' arrows above the child layer.
+    let branch_dag = r#"{
+      "nodes": [
+        { "id": "o/r#1", "title": "Root", "state": "wip" },
+        { "id": "o/r#2", "title": "Left", "state": "blocked" },
+        { "id": "o/r#3", "title": "Right", "state": "blocked" }
+      ],
+      "edges": {
+        "declared": [
+          { "from": "o/r#1", "to": "o/r#2" },
+          { "from": "o/r#1", "to": "o/r#3" }
+        ]
+      }
+    }"#;
+    let bgraph = parse_graph(branch_dag).expect("valid branch dag");
+    let bmodel = ViewModel::new(
+        Feed {
+            graph: Some(bgraph),
+            stamp: "12:00:00".to_owned(),
+            rows: Vec::new(),
+            warnings: Vec::new(),
+        },
+        "o/r#1".to_owned(),
+        80,
+        24,
+    );
+    let bscreen = render_to_string(&bmodel, 80, 24);
+    let arrow_count = bscreen.matches('▼').count();
+    assert_eq!(
+        arrow_count, 2,
+        "branching to 2 children must render 2 '▼' connectors:\n{bscreen}"
+    );
+}
+
+#[test]
 fn test_backend_renders_listing_1_layout_at_80x24() {
     let graph = parse_graph(LISTING_1_DAG).expect("valid listing 1 dag");
     let history_text = concat!(

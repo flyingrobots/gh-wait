@@ -365,6 +365,13 @@ fn slice_counts_boundary_ghosts_against_final_visible_node_set() {
 }
 
 #[test]
+fn sanitize_handles_repeated_unterminated_string_escapes_in_linear_time() {
+    let payload = "\u{001b}P".repeat(20_000);
+    let cleaned = sanitize_terminal_text(&payload);
+    assert_eq!(cleaned, "");
+}
+
+#[test]
 fn slice_collapses_large_neighborhood_over_80_nodes_to_focus_only() {
     // 1 focus node + 80 direct children = 81 nodes (> MAX_VISIBLE_SLICE_NODES).
     let mut nodes = vec![json!({ "id": issue_id(1), "state": "wip" })];

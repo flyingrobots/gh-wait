@@ -124,7 +124,7 @@ impl TagTarget {
                 repo: repo.to_owned(),
             });
         };
-        if tag.is_empty() || tag.chars().any(char::is_whitespace) || tag.starts_with("--") {
+        if tag.is_empty() || tag.chars().any(is_ecmascript_whitespace) || tag.starts_with("--") {
             return Err(TagValidationError::InvalidTag {
                 tag: tag.to_owned(),
             });
@@ -199,6 +199,10 @@ pub fn decide_tag(snapshot: Option<&TagSnapshot>) -> GhWaitSnapshotOutcome {
     } else {
         GhWaitSnapshotOutcome::Waiting
     }
+}
+
+fn is_ecmascript_whitespace(ch: char) -> bool {
+    (ch.is_whitespace() && ch != '\u{0085}') || ch == '\u{feff}'
 }
 
 #[cfg(test)]
@@ -332,5 +336,14 @@ mod tests {
             sha: "a".repeat(40),
         };
         assert_eq!(decide_tag(Some(&observed)), GhWaitSnapshotOutcome::Passed);
+    }
+
+    #[test]
+    fn from_args_uses_ecmascript_whitespace_semantics_for_tags() {
+        assert!(TagTarget::parse("o/r", "v1\u{0085}test", 1800, 30).is_ok());
+        assert!(matches!(
+            TagTarget::parse("o/r", "\u{feff}v1", 1800, 30),
+            Err(TagValidationError::InvalidTag { .. })
+        ));
     }
 }

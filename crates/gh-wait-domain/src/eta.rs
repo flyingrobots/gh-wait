@@ -174,7 +174,14 @@ pub fn format_iso8601_utc_ms(epoch_ms: i64) -> String {
     let minute = rem_after_hour.checked_div(SECONDS_PER_MINUTE).unwrap_or(0);
     let second = rem_after_hour.checked_rem(SECONDS_PER_MINUTE).unwrap_or(0);
     let (year, month, day) = civil_from_days(days).unwrap_or((1970, 1, 1));
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+    let year_str = if (0..=9999).contains(&year) {
+        format!("{year:04}")
+    } else if year < 0 {
+        format!("-{:06}", year.unsigned_abs())
+    } else {
+        format!("+{year:06}")
+    };
+    format!("{year_str}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
 /// Builds pending check, missing expected check, or awaiting-review items from
@@ -298,6 +305,34 @@ pub fn compute_eta(
     })
 }
 
+fn compare_bottleneck_names(left: &str, right: &str) -> core::cmp::Ordering {
+    // Matches JavaScript `String.prototype.localeCompare` primary case-folded
+    // order (e.g. "alpha" before "Beta") with lowercase-before-uppercase
+    // secondary tie-breaking when folded forms are equal.
+    let mut left_chars = left.chars().flat_map(char::to_lowercase);
+    let mut right_chars = right.chars().flat_map(char::to_lowercase);
+    loop {
+        match (left_chars.next(), right_chars.next()) {
+            (Some(l), Some(r)) if l != r => return l.cmp(&r),
+            (Some(_), None) => return core::cmp::Ordering::Greater,
+            (None, Some(_)) => return core::cmp::Ordering::Less,
+            (None, None) => break,
+            _ => {}
+        }
+    }
+    for (l, r) in left.chars().zip(right.chars()) {
+        if l != r {
+            let l_upper = l.is_uppercase();
+            let r_upper = r.is_uppercase();
+            if l_upper != r_upper {
+                return l_upper.cmp(&r_upper);
+            }
+            return l.cmp(&r);
+        }
+    }
+    left.cmp(right)
+}
+
 struct BottleneckStats<'a> {
     estimated_count: usize,
     remaining: i64,
@@ -336,7 +371,8 @@ fn accumulate_bottleneck(items: &[PendingItem]) -> Option<BottleneckStats<'_>> {
 
         total_remaining = total_remaining.saturating_add(item_rem);
         if item_rem > bottleneck_remaining
-            || (item_rem == bottleneck_remaining && item.name.as_str() < bottleneck_name)
+            || (item_rem == bottleneck_remaining
+                && compare_bottleneck_names(item.name.as_str(), bottleneck_name).is_lt())
         {
             bottleneck_remaining = item_rem;
             bottleneck_name = item.name.as_str();

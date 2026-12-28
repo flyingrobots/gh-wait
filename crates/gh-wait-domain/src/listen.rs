@@ -173,6 +173,31 @@ where
     .await
 }
 
+enum ReadRace<Err> {
+    Ready(Result<PrSnapshot, Err>),
+    Cancelled,
+}
+
+async fn race_read<ReadFut, Err, C>(read_fut: ReadFut, cancel: &C) -> ReadRace<Err>
+where
+    ReadFut: Future<Output = Result<PrSnapshot, Err>>,
+    C: CancelSignal,
+{
+    let mut read_fut = pin!(read_fut);
+    poll_fn(|cx| {
+        // Poll the snapshot read first so an already-ready terminal snapshot
+        // retains precedence over simultaneous cancellation.
+        if let Poll::Ready(result) = read_fut.as_mut().poll(cx) {
+            return Poll::Ready(ReadRace::Ready(result));
+        }
+        if cancel.poll_cancelled(cx).is_ready() {
+            return Poll::Ready(ReadRace::Cancelled);
+        }
+        Poll::Pending
+    })
+    .await
+}
+
 /// Runs the event-driven wait loop with bounded post-event settle re-reads.
 ///
 /// Returns `Ok(Outcome::Disconnected)` when `events` ends or `config.cancel`
@@ -211,14 +236,20 @@ where
                 }
                 SettleRace::Settle => {
                     settle_index = settle_index.saturating_add(1);
-                    let snapshot = read().await?;
+                    let snapshot = match race_read(read(), config.cancel).await {
+                        ReadRace::Cancelled => return Ok(Outcome::Disconnected),
+                        ReadRace::Ready(res) => res?,
+                    };
                     if let Decision::Terminal(outcome) = decide(target, &snapshot) {
                         report(&snapshot, Trigger::Event);
                         return Ok(outcome);
                     }
                 }
                 SettleRace::Event(Some(why)) => {
-                    let snapshot = read().await?;
+                    let snapshot = match race_read(read(), config.cancel).await {
+                        ReadRace::Cancelled => return Ok(Outcome::Disconnected),
+                        ReadRace::Ready(res) => res?,
+                    };
                     report(&snapshot, why);
                     if let Decision::Terminal(outcome) = decide(target, &snapshot) {
                         return Ok(outcome);
@@ -232,7 +263,10 @@ where
         match race_idle(events.as_mut(), config.cancel).await {
             IdleRace::Cancelled | IdleRace::Event(None) => return Ok(Outcome::Disconnected),
             IdleRace::Event(Some(why)) => {
-                let snapshot = read().await?;
+                let snapshot = match race_read(read(), config.cancel).await {
+                    ReadRace::Cancelled => return Ok(Outcome::Disconnected),
+                    ReadRace::Ready(res) => res?,
+                };
                 report(&snapshot, why);
                 if let Decision::Terminal(outcome) = decide(target, &snapshot) {
                     return Ok(outcome);

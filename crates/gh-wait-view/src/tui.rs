@@ -462,22 +462,54 @@ fn render_dag_viewport(
     width: usize,
     max_lines: usize,
 ) -> Vec<Line<'static>> {
-    let mut out = Vec::new();
-    let mut selected_rows: Option<(usize, usize)> = None;
-    let mut selected_cols: Option<(usize, usize)> = None;
+    let gap = 2_usize;
+    let non_empty_layers: Vec<&Vec<usize>> = layers.iter().filter(|l| !l.is_empty()).collect();
 
-    for (layer_idx, layer) in layers.iter().enumerate() {
-        if layer.is_empty() {
-            continue;
-        }
-        let gap = 2_usize;
+    // Compute per-node layout coordinates (visual layer index and horizontal center column).
+    let mut id_to_layout: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    let mut layer_box_widths: Vec<usize> = Vec::with_capacity(non_empty_layers.len());
+    for (v_layer, layer) in non_empty_layers.iter().enumerate() {
         let total_gaps = gap.saturating_mul(layer.len().saturating_sub(1));
         let per_box = width
             .saturating_sub(total_gaps)
             .checked_div(layer.len())
             .unwrap_or(width)
             .clamp(14, 32);
+        layer_box_widths.push(per_box);
+        let mut col_cursor = 0_usize;
+        for (col, &node_idx) in layer.iter().enumerate() {
+            if col > 0 {
+                col_cursor = col_cursor.saturating_add(gap);
+            }
+            if let Some(node) = slice_data.nodes.get(node_idx) {
+                let center = col_cursor.saturating_add(per_box / 2);
+                id_to_layout.insert(node.id.as_str(), (v_layer, center));
+            }
+            col_cursor = col_cursor.saturating_add(per_box);
+        }
+    }
 
+    // Collect directed edges as (src_layer, src_x, dst_layer, dst_x).
+    let mut routed_edges: Vec<(usize, usize, usize, usize)> = Vec::new();
+    for node in &slice_data.nodes {
+        let Some(&(src_layer, src_x)) = id_to_layout.get(node.id.as_str()) else {
+            continue;
+        };
+        for dst_id in &node.edges {
+            if let Some(&(dst_layer, dst_x)) = id_to_layout.get(dst_id.as_str())
+                && dst_layer > src_layer
+            {
+                routed_edges.push((src_layer, src_x, dst_layer, dst_x));
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut selected_rows: Option<(usize, usize)> = None;
+    let mut selected_cols: Option<(usize, usize)> = None;
+
+    for (v_layer, layer) in non_empty_layers.iter().enumerate() {
+        let per_box = layer_box_widths.get(v_layer).copied().unwrap_or(14);
         let mut top_spans = Vec::new();
         let mut mid_spans = Vec::new();
         let mut bot_spans = Vec::new();
@@ -514,11 +546,10 @@ fn render_dag_viewport(
         out.push(Line::from(mid_spans));
         out.push(Line::from(bot_spans));
 
-        if layer_idx.saturating_add(1) < layers.len() {
-            let connector_col = per_box / 2;
-            let pad = " ".repeat(connector_col);
-            out.push(Line::raw(format!("{pad}\u{2502}")));
-            out.push(Line::raw(format!("{pad}\u{25bc}")));
+        if v_layer.saturating_add(1) < non_empty_layers.len() {
+            let (route_line, arrow_line) = render_edge_connectors(v_layer, &routed_edges);
+            out.push(Line::raw(route_line));
+            out.push(Line::raw(arrow_line));
         }
     }
 
@@ -536,6 +567,106 @@ fn render_dag_viewport(
         .take(max_lines)
         .map(|line| slice_line_horizontal(line, col_offset, width))
         .collect()
+}
+
+fn render_edge_connectors(
+    from_layer: usize,
+    edges: &[(usize, usize, usize, usize)],
+) -> (String, String) {
+    let to_layer = from_layer.saturating_add(1);
+    let mut max_col = 0_usize;
+    let mut active_direct: Vec<(usize, usize)> = Vec::new();
+    let mut pass_through_cols: BTreeSet<usize> = BTreeSet::new();
+
+    for &(src_layer, src_x, dst_layer, dst_x) in edges {
+        if src_layer <= from_layer && dst_layer >= to_layer {
+            if dst_layer == to_layer {
+                active_direct.push((src_x, dst_x));
+                max_col = max_col.max(src_x).max(dst_x);
+            } else {
+                // Skipped-layer edge: carry a vertical pass-through at src_x until its target gap.
+                pass_through_cols.insert(src_x);
+                max_col = max_col.max(src_x);
+            }
+        }
+    }
+
+    if active_direct.is_empty() && pass_through_cols.is_empty() {
+        return (String::new(), String::new());
+    }
+
+    let len = max_col.saturating_add(1);
+    // Bitmask per column on the routing row: 1=up, 2=down, 4=left, 8=right.
+    let mut mask = vec![0_u8; len];
+    let mut arrows = vec![' '; len];
+
+    for col in pass_through_cols {
+        if let Some(cell) = mask.get_mut(col) {
+            *cell |= 1 | 2;
+        }
+        if let Some(arrow) = arrows.get_mut(col)
+            && *arrow == ' '
+        {
+            *arrow = '\u{2502}';
+        }
+    }
+
+    for (src_x, dst_x) in active_direct {
+        if let Some(cell) = mask.get_mut(src_x) {
+            *cell |= 1;
+        }
+        if let Some(cell) = mask.get_mut(dst_x) {
+            *cell |= 2;
+        }
+        if src_x < dst_x {
+            if let Some(cell) = mask.get_mut(src_x) {
+                *cell |= 8;
+            }
+            for col in src_x.saturating_add(1)..dst_x {
+                if let Some(cell) = mask.get_mut(col) {
+                    *cell |= 4 | 8;
+                }
+            }
+            if let Some(cell) = mask.get_mut(dst_x) {
+                *cell |= 4;
+            }
+        } else if dst_x < src_x {
+            if let Some(cell) = mask.get_mut(src_x) {
+                *cell |= 4;
+            }
+            for col in dst_x.saturating_add(1)..src_x {
+                if let Some(cell) = mask.get_mut(col) {
+                    *cell |= 4 | 8;
+                }
+            }
+            if let Some(cell) = mask.get_mut(dst_x) {
+                *cell |= 8;
+            }
+        }
+        if let Some(arrow) = arrows.get_mut(dst_x) {
+            *arrow = '\u{25bc}';
+        }
+    }
+
+    let route: String = mask
+        .into_iter()
+        .map(|bits| match bits {
+            0 => ' ',
+            1..=3 => '\u{2502}',
+            4 | 8 | 12 => '\u{2500}',
+            5 => '\u{2518}',
+            6 => '\u{2510}',
+            7 => '\u{2524}',
+            9 => '\u{2514}',
+            10 => '\u{250c}',
+            11 => '\u{251c}',
+            13 => '\u{2534}',
+            14 => '\u{252c}',
+            _ => '\u{253c}',
+        })
+        .collect();
+    let arrow_str: String = arrows.into_iter().collect();
+    (route.trim_end().to_owned(), arrow_str.trim_end().to_owned())
 }
 
 fn compute_window_start(total: usize, viewport: usize, target: Option<(usize, usize)>) -> usize {

@@ -125,6 +125,25 @@ describe("monorepo lock-step versioning and shared schema package", () => {
     }
   });
 
+  test("setLockstep updates single-quoted TOML version assignments in Cargo.toml", () => {
+    const dir = copyPackageManifests();
+    try {
+      const cargoPath = join(dir, "Cargo.toml");
+      const singleQuoted = readFileSync(cargoPath, "utf8").replace(
+        'version = "0.1.0"',
+        "version = '0.1.0'",
+      );
+      writeFileSync(cargoPath, singleQuoted, "utf8");
+      expect(checkLockstep(dir)).toEqual([]);
+
+      setLockstep(dir, "0.2.0");
+      expect(checkLockstep(dir)).toEqual([]);
+      expect(readFileSync(cargoPath, "utf8")).toContain('version = "0.2.0"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("@flyingrobots/gh-wait-schema exports snapshot schema with zero runtime dependencies", () => {
     const pkg = JSON.parse(
       readFileSync(join(ROOT, "packages/gh-wait-schema/package.json"), "utf8"),

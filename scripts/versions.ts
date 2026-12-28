@@ -73,8 +73,14 @@ function updateCargoWorkspaceVersion(root: string, version: string): void {
       return line;
     }
     if (inWorkspacePackage && !replaced && /^version\s*=/.test(trimmed)) {
-      replaced = true;
-      return line.replace(/version\s*=\s*"[^"]*"/, `version = "${version}"`);
+      const nextLine = line.replace(
+        /version\s*=\s*(?:"[^"]*"|'[^']*')/,
+        `version = "${version}"`,
+      );
+      if (nextLine !== line || trimmed === `version = "${version}"`) {
+        replaced = true;
+        return nextLine;
+      }
     }
     return line;
   });

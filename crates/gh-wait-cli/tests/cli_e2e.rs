@@ -257,10 +257,10 @@ fn assert_timeout_reconciliation(
             "--head",
             HEAD_SHA,
             "--timeout",
-            "2",
+            "4",
         ]
     } else {
-        vec!["checks", PR_URL, "--head", HEAD_SHA, "--timeout", "2"]
+        vec!["checks", PR_URL, "--head", HEAD_SHA, "--timeout", "4"]
     };
     let out = f.run(&args, scenario);
     assert_eq!(

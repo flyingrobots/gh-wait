@@ -20,7 +20,7 @@ const RUST_CRATES = [
   "gh-wait-schema",
   "gh-wait-domain",
   "gh-wait-adapters",
-  "gh-wait-cli",
+  "gh-wait",
   "gh-wait-view",
 ] as const;
 

@@ -9,9 +9,12 @@ repository.workspace = true
 
 [dependencies]
 gh-wait-domain = { path = "../gh-wait-domain" }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+tokio = { version = "1", default-features = false, features = ["process", "io-util"] }
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["rt", "macros", "time"] }
 
 [lints]
 workspace = true

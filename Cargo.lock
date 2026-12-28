@@ -392,6 +392,7 @@ dependencies = [
  "gh-wait-domain",
  "gh-wait-schema",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

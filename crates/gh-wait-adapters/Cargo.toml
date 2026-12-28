@@ -9,8 +9,9 @@ repository.workspace = true
 
 [dependencies]
 gh-wait-domain = { path = "../gh-wait-domain" }
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
-tokio = { version = "1", default-features = false, features = ["io-util", "process", "signal", "time"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "process", "rt", "signal", "sync", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", default-features = false }

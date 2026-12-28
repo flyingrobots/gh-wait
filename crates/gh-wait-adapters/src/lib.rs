@@ -6,5 +6,6 @@
 #![deny(missing_docs, clippy::print_stdout, clippy::print_stderr, clippy::exit)]
 
 pub mod gh_poll;
+pub mod gh_pr;
 pub mod os;
 pub mod view_fs;

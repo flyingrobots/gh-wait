@@ -1,0 +1,15 @@
+[package]
+name = "gh-wait-cli"
+description = "Command-line composition root for the gh-wait binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "gh-wait"
+path = "src/main.rs"
+
+[lints]
+workspace = true

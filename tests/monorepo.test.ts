@@ -3,6 +3,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -14,7 +15,12 @@ import {
   SNAPSHOT_SCHEMA_REF,
   snapshotSchema,
 } from "@flyingrobots/gh-wait-schema";
-import { checkLockstep, PACKAGES, setLockstep } from "../scripts/versions.ts";
+import {
+  checkLockstep,
+  JSR_MANIFESTS,
+  PACKAGES,
+  setLockstep,
+} from "../scripts/versions.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -24,7 +30,7 @@ function copyPackageManifests(): string {
     "package.json",
     "Cargo.toml",
     "Cargo.lock",
-    "packages/gh-wait-schema/jsr.json",
+    ...JSR_MANIFESTS,
     ...PACKAGES.map((p) => `${p}/package.json`),
   ]) {
     const dest = join(dir, rel);
@@ -180,9 +186,9 @@ describe("monorepo lock-step versioning and shared schema package", () => {
     }
   });
 
-  test("built CLI dist/main.js external imports match package.json dependencies 1-to-1", () => {
+  test("built CLI dist/ external imports match package.json dependencies 1-to-1", () => {
     const importRe =
-      /(?:^|\n)\s*import\s+[\s\S]*?\s+from\s+["']([^"']+)["']\s*;/g;
+      /(?:^|\n)\s*(?:import|export)\s+[\s\S]*?\s+from\s+["']([^"']+)["']\s*;/g;
     for (const pkgDir of ["packages/gh-wait", "packages/gh-wait-view"]) {
       const pkg = JSON.parse(
         readFileSync(join(ROOT, pkgDir, "package.json"), "utf8"),
@@ -193,21 +199,29 @@ describe("monorepo lock-step versioning and shared schema package", () => {
       }
 
       const builtins = new Set(builtinModules);
-      const dist = readFileSync(join(ROOT, pkgDir, "dist/main.js"), "utf8");
+      const distDir = join(ROOT, pkgDir, "dist");
+      const jsFiles = readdirSync(distDir).filter((file) =>
+        file.endsWith(".js"),
+      );
+      expect(jsFiles.length).toBeGreaterThan(0);
+
       const imported = new Set<string>();
-      for (const m of dist.matchAll(importRe)) {
-        const target = m[1]!;
-        if (
-          target.startsWith("node:") ||
-          target.startsWith(".") ||
-          builtins.has(target)
-        ) {
-          continue;
+      for (const file of jsFiles) {
+        const dist = readFileSync(join(distDir, file), "utf8");
+        for (const m of dist.matchAll(importRe)) {
+          const target = m[1]!;
+          if (
+            target.startsWith("node:") ||
+            target.startsWith(".") ||
+            builtins.has(target)
+          ) {
+            continue;
+          }
+          const pkgName = target.startsWith("@")
+            ? target.split("/").slice(0, 2).join("/")
+            : target.split("/")[0]!;
+          imported.add(pkgName);
         }
-        const pkgName = target.startsWith("@")
-          ? target.split("/").slice(0, 2).join("/")
-          : target.split("/")[0]!;
-        imported.add(pkgName);
       }
       expect([...imported].sort()).toEqual(declared);
     }

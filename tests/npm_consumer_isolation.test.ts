@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -16,6 +16,13 @@ import { join, resolve } from "node:path";
 const ROOT = resolve(import.meta.dir, "..");
 const SHA = "a".repeat(40);
 const PR_URL = "https://github.com/example/widgets/pull/7";
+const RUST_CRATES = [
+  "gh-wait-schema",
+  "gh-wait-domain",
+  "gh-wait-adapters",
+  "gh-wait-cli",
+  "gh-wait-view",
+] as const;
 
 function runOrThrow(
   cmd: string,
@@ -37,6 +44,43 @@ function runOrThrow(
   return res.stdout;
 }
 
+function cargoCommand(): { cmd: string; prefix: string[] } {
+  const check = spawnSync(
+    "rustup",
+    ["which", "--toolchain", "1.100.1", "cargo"],
+    {
+      encoding: "utf8",
+    },
+  );
+  if (check.status === 0) {
+    return { cmd: "rustup", prefix: ["run", "1.100.1", "cargo"] };
+  }
+  return { cmd: "cargo", prefix: [] };
+}
+
+function ensureRustBinaries(): { ghWaitBin: string; ghWaitViewBin: string } {
+  const targetDir = process.env.CARGO_TARGET_DIR ?? join(ROOT, "target");
+  const ghWaitBin = join(targetDir, "debug", "gh-wait");
+  const ghWaitViewBin = join(targetDir, "debug", "gh-wait-view");
+  if (!existsSync(ghWaitBin) || !existsSync(ghWaitViewBin)) {
+    const { cmd, prefix } = cargoCommand();
+    runOrThrow(
+      cmd,
+      [
+        ...prefix,
+        "build",
+        "--bin",
+        "gh-wait",
+        "--bin",
+        "gh-wait-view",
+        "--locked",
+      ],
+      ROOT,
+    );
+  }
+  return { ghWaitBin, ghWaitViewBin };
+}
+
 function packTo(pkgDir: string, dest: string): string {
   const out = runOrThrow(
     "npm",
@@ -48,11 +92,15 @@ function packTo(pkgDir: string, dest: string): string {
 }
 
 /** Node-only fake `gh` binary (zero Bun dependency) for isolated consumer checks. */
-function writeNodeFakeGh(binDir: string): void {
+function writeNodeFakeGh(
+  binDir: string,
+  mode: "pass-on-second" | "pending-with-markers",
+): void {
   const fakeGh = join(binDir, "gh");
-  writeFileSync(
-    fakeGh,
-    `#!/usr/bin/env node
+  if (mode === "pass-on-second") {
+    writeFileSync(
+      fakeGh,
+      `#!/usr/bin/env node
 const fs = require("node:fs");
 if (process.argv[2] === "event") {
   console.error("Listening for events.");
@@ -102,13 +150,90 @@ if (process.argv[2] === "event") {
   console.log(JSON.stringify([payload]));
 }
 `,
-    "utf8",
-  );
+      "utf8",
+    );
+  } else {
+    writeFileSync(
+      fakeGh,
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+if (process.argv[2] === "event") {
+  console.error("Listening for events.");
+  setTimeout(() => process.exit(0), 30000);
+} else if (process.argv[2] === "api") {
+  if (process.argv.some((a) => a.includes("/event-subscriptions"))) {
+    console.log(JSON.stringify({ subscriptions: [] }));
+    process.exit(0);
+  }
+  if (process.argv.some((a) => a.includes("actions/runs"))) {
+    console.log(JSON.stringify({ workflow_runs: [] }));
+    process.exit(0);
+  }
+  const countFile = "read-count";
+  const count = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, "utf8")) + 1 : 1;
+  fs.writeFileSync(countFile, String(count));
+  const oid = "${SHA}";
+  const payload = {
+    data: {
+      repository: {
+        pullRequest: {
+          headRefOid: oid,
+          state: "OPEN",
+          commits: {
+            nodes: [{
+              commit: {
+                oid,
+                statusCheckRollup: {
+                  contexts: {
+                    totalCount: 1,
+                    nodes: [{ __typename: "StatusContext", context: "ci", state: "PENDING" }]
+                  }
+                }
+              }
+            }]
+          }
+        }
+      }
+    }
+  };
+  console.log(JSON.stringify([payload]));
+}
+`,
+      "utf8",
+    );
+  }
   chmodSync(fakeGh, 0o755);
 }
 
-describe("isolated npm consumer installation on Node 22+ (#21)", () => {
-  test("installs all three packed tarballs outside the checkout with --omit=dev, runs both CLIs, and fails when snapshot schema is removed", () => {
+function waitForFileValue(
+  filePath: string,
+  minValue: number,
+  timeoutMs: number,
+): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolvePromise, rejectPromise) => {
+    const timer = setInterval(() => {
+      if (existsSync(filePath)) {
+        const value = Number(readFileSync(filePath, "utf8").trim());
+        if (Number.isFinite(value) && value >= minValue) {
+          clearInterval(timer);
+          resolvePromise(value);
+          return;
+        }
+      }
+      if (Date.now() >= deadline) {
+        clearInterval(timer);
+        rejectPromise(
+          new Error(`timed out waiting for ${filePath} >= ${minValue}`),
+        );
+      }
+    }, 15);
+  });
+}
+
+describe("isolated npm consumer installation on Node 22+ (#21, #54)", () => {
+  test("installs all three packed tarballs outside the checkout with --omit=dev, delegates both CLIs to native Rust binaries, and exposes typed wrappers", () => {
+    const { ghWaitBin, ghWaitViewBin } = ensureRustBinaries();
     const work = mkdtempSync(join(tmpdir(), "gh-wait-consumer-"));
     try {
       const tarballsDir = join(work, "tarballs");
@@ -120,7 +245,7 @@ describe("isolated npm consumer installation on Node 22+ (#21)", () => {
       mkdirSync(consumerDir);
       mkdirSync(fakeBinDir);
       mkdirSync(runDir);
-      writeNodeFakeGh(fakeBinDir);
+      writeNodeFakeGh(fakeBinDir, "pass-on-second");
 
       const schemaTgz = packTo("packages/gh-wait-schema", tarballsDir);
       const waitTgz = packTo("packages/gh-wait", tarballsDir);
@@ -161,9 +286,11 @@ describe("isolated npm consumer installation on Node 22+ (#21)", () => {
         HOME: work,
         XDG_STATE_HOME: join(work, "state"),
         PARLEY_VOUS_HISTORY: historyDir,
+        GH_WAIT_BIN: ghWaitBin,
+        GH_WAIT_VIEW_BIN: ghWaitViewBin,
       };
 
-      // 1. Both CLIs respond cleanly under Node without Bun.
+      // 1. Both CLIs delegate cleanly to the Rust binaries under Node 22+ without Bun.
       const waitHelp = runOrThrow(
         "node",
         [waitBin, "--help"],
@@ -171,15 +298,20 @@ describe("isolated npm consumer installation on Node 22+ (#21)", () => {
         isolatedEnv,
       );
       expect(waitHelp).toContain('"tool":"gh-wait"');
+      expect(waitHelp).toContain('"name":"commit"');
+      expect(waitHelp).toContain('"name":"tag"');
+
       const viewHelp = runOrThrow(
         "node",
         [viewBin, "--help"],
         runDir,
         isolatedEnv,
       );
-      expect(viewHelp).toContain("gh-wait-view");
+      expect(viewHelp.trim()).toBe(
+        "gh-wait-view [--history DIR] [--dag FILE] [--focus OWNER/REPO#N]",
+      );
 
-      // 2. Controlled wait observes pending -> event -> passed and writes history.
+      // 2. Controlled wait observes pending -> event -> passed via Rust binary and writes history.
       const waitOut = runOrThrow(
         "node",
         [waitBin, "checks", PR_URL, "--head", SHA, "--timeout", "5"],
@@ -204,42 +336,183 @@ describe("isolated npm consumer installation on Node 22+ (#21)", () => {
       );
       expect(historyContent).toContain('"outcome":"passed"');
 
-      // 3. Direct schema package import works under Node 22+.
-      const schemaCheck = runOrThrow(
+      // 3. Programmatic TypeScript wrappers re-export @flyingrobots/gh-wait-schema under Node 22+.
+      const wrapperCheck = runOrThrow(
         "node",
         [
           "-e",
-          `import("@flyingrobots/gh-wait-schema").then((m) => {
-            const entry = m.resultSchemas.find(({ id, version }) =>
-              id === m.SNAPSHOT_SCHEMA_REF.id && version === m.SNAPSHOT_SCHEMA_REF.version);
-            require("node:assert/strict").deepEqual(entry?.schema, m.snapshotSchema);
-            console.log(m.SNAPSHOT_SCHEMA_REF.id, m.snapshotSchema.$id);
+          `Promise.all([
+            import("@flyingrobots/gh-wait"),
+            import("@flyingrobots/gh-wait-view"),
+            import("@flyingrobots/gh-wait-schema"),
+          ]).then(([waitPkg, viewPkg, schemaPkg]) => {
+            const assert = require("node:assert/strict");
+            assert.deepEqual(waitPkg.SNAPSHOT_SCHEMA_REF, schemaPkg.SNAPSHOT_SCHEMA_REF);
+            assert.deepEqual(viewPkg.SNAPSHOT_SCHEMA_REF, schemaPkg.SNAPSHOT_SCHEMA_REF);
+            assert.equal(typeof waitPkg.resolveGhWaitBinary, "function");
+            assert.equal(typeof waitPkg.runGhWait, "function");
+            assert.equal(typeof viewPkg.resolveGhWaitViewBinary, "function");
+            assert.equal(typeof viewPkg.runGhWaitView, "function");
+            console.log(waitPkg.resolveGhWaitBinary().path, viewPkg.resolveGhWaitViewBinary().path);
           })`,
         ],
         consumerDir,
         isolatedEnv,
       );
-      expect(schemaCheck).toContain("gh-wait.snapshot");
+      expect(wrapperCheck).toContain(ghWaitBin);
+      expect(wrapperCheck).toContain(ghWaitViewBin);
 
-      // 4. Removing the packaged snapshot schema breaks the consumer check.
-      const installedSchema = join(
-        consumerDir,
-        "node_modules/@flyingrobots/gh-wait-schema/schemas/gh-wait.snapshot.schema.json",
-      );
-      expect(existsSync(installedSchema)).toBe(true);
-      rmSync(installedSchema);
-
-      const broken = spawnSync("node", [waitBin, "--help"], {
+      // 4. Missing platform binary prints an actionable error with `cargo install` fallback
+      //    and never recurses when only the Node bin shim is on PATH.
+      const nodeBin = runOrThrow("which", ["node"], runDir).trim();
+      const missingEnv = {
+        ...isolatedEnv,
+        GH_WAIT_BIN: "",
+        GH_WAIT_VIEW_BIN: "",
+        PATH: join(consumerDir, "node_modules/.bin"),
+      };
+      const missingWait = spawnSync(nodeBin, [waitBin, "--help"], {
         cwd: runDir,
-        env: isolatedEnv,
+        env: missingEnv,
         encoding: "utf8",
       });
-      expect(broken.status).not.toBe(0);
-      expect(broken.stderr).toMatch(
-        /gh-wait\.snapshot\.schema\.json|ERR_MODULE_NOT_FOUND/,
-      );
+      expect(missingWait.status).toBe(3);
+      expect(missingWait.stderr).toContain("cargo install gh-wait");
+      expect(missingWait.stderr).toContain("GH_WAIT_BIN");
+
+      const missingView = spawnSync(nodeBin, [viewBin, "--help"], {
+        cwd: runDir,
+        env: missingEnv,
+        encoding: "utf8",
+      });
+      expect(missingView.status).toBe(1);
+      expect(missingView.stderr).toContain("cargo install gh-wait-view");
+      expect(missingView.stderr).toContain("GH_WAIT_VIEW_BIN");
     } finally {
       rmSync(work, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("forwards SIGCONT and SIGINT from Node wrapper to native Rust child process (#54)", async () => {
+    const { ghWaitBin } = ensureRustBinaries();
+    const work = mkdtempSync(join(tmpdir(), "gh-wait-signals-"));
+    try {
+      const tarballsDir = join(work, "tarballs");
+      const consumerDir = join(work, "consumer");
+      const fakeBinDir = join(work, "fake-bin");
+      const runDir = join(work, "run");
+      const historyDir = join(work, "history");
+      mkdirSync(tarballsDir);
+      mkdirSync(consumerDir);
+      mkdirSync(fakeBinDir);
+      mkdirSync(runDir);
+      writeNodeFakeGh(fakeBinDir, "pending-with-markers");
+
+      const schemaTgz = packTo("packages/gh-wait-schema", tarballsDir);
+      const waitTgz = packTo("packages/gh-wait", tarballsDir);
+      writeFileSync(
+        join(consumerDir, "package.json"),
+        JSON.stringify({
+          name: "signal-consumer",
+          private: true,
+          type: "module",
+        }) + "\n",
+        "utf8",
+      );
+      runOrThrow(
+        "npm",
+        [
+          "install",
+          "--omit=dev",
+          "--no-audit",
+          "--no-fund",
+          schemaTgz,
+          waitTgz,
+        ],
+        consumerDir,
+      );
+
+      const waitBin = join(consumerDir, "node_modules/.bin/gh-wait");
+      const child = spawn(
+        "node",
+        [waitBin, "checks", PR_URL, "--head", SHA, "--timeout", "30"],
+        {
+          cwd: runDir,
+          env: {
+            ...process.env,
+            PATH: `${fakeBinDir}:${process.env.PATH ?? ""}`,
+            HOME: work,
+            XDG_STATE_HOME: join(work, "state"),
+            PARLEY_VOUS_HISTORY: historyDir,
+            GH_WAIT_BIN: ghWaitBin,
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+
+      let stdout = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+
+      const countFile = join(runDir, "read-count");
+      // Wait for initial attach read (count >= 1).
+      await waitForFileValue(countFile, 1, 10_000);
+
+      // Forward SIGCONT through Node wrapper -> Rust child performs recovery probe (count >= 2).
+      child.kill("SIGCONT");
+      await waitForFileValue(countFile, 2, 10_000);
+
+      // Forward SIGINT through Node wrapper -> Rust child emits interrupted and exits 130.
+      child.kill("SIGINT");
+      const exitCode = await new Promise<number | null>(
+        (resolvePromise, rejectPromise) => {
+          const timer = setTimeout(() => {
+            child.kill("SIGKILL");
+            rejectPromise(
+              new Error("timed out waiting for Node wrapper exit on SIGINT"),
+            );
+          }, 10_000);
+          child.on("close", (code) => {
+            clearTimeout(timer);
+            resolvePromise(code);
+          });
+        },
+      );
+
+      expect(exitCode).toBe(130);
+      const outcomes = stdout
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { outcome?: string })
+        .map((record) => record.outcome)
+        .filter(Boolean);
+      expect(outcomes.at(-1)).toBe("interrupted");
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("cargo package --list for all Rust crates contains zero packages/ or TypeScript/JavaScript files (#54)", () => {
+    const { cmd, prefix } = cargoCommand();
+    for (const crateName of RUST_CRATES) {
+      const out = runOrThrow(
+        cmd,
+        [...prefix, "package", "--list", "-p", crateName, "--allow-dirty"],
+        ROOT,
+      );
+      const files = out
+        .trim()
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+      expect(files.length).toBeGreaterThan(0);
+      for (const file of files) {
+        expect(file.startsWith("packages/")).toBe(false);
+        expect(file).not.toMatch(/\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/);
+      }
     }
   }, 60_000);
 });

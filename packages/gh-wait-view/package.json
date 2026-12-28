@@ -1,7 +1,7 @@
 {
   "name": "@flyingrobots/gh-wait-view",
   "version": "0.1.0",
-  "description": "Read-only Bijou TUI for inspecting Parley-vous gh-wait history beside a Taskalisk DAG.",
+  "description": "Read-only terminal UI for inspecting Parley-vous gh-wait history beside a Taskalisk DAG.",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -15,6 +15,14 @@
   "engines": {
     "node": ">=22"
   },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
   "bin": {
     "gh-wait-view": "./dist/main.js"
   },
@@ -27,10 +35,6 @@
     "build": "bun run ../../scripts/build.ts gh-wait-view"
   },
   "dependencies": {
-    "@flyingrobots/bijou": "7.2.0",
-    "@flyingrobots/bijou-node": "7.2.0",
-    "@flyingrobots/bijou-tui": "7.2.0",
-    "@flyingrobots/gh-wait-schema": "0.1.0",
-    "zod": "4"
+    "@flyingrobots/gh-wait-schema": "0.1.0"
   }
 }

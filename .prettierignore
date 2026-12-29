@@ -1,3 +1,2 @@
-packages/gh-wait-schema/src/generated/
-packages/gh-wait-schema/schemas/
-packages/*/dist/
+crates/gh-wait-schema/schemas/
+crates/gh-wait-schema/src/generated/

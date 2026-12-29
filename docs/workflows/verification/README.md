@@ -8,7 +8,7 @@ visibility: public
 
 # Verify a gh-wait change
 
-Start from a local checkout with the pinned Rust toolchain (`rust-toolchain.toml`), Bun (`1.4.3`), Node `>=22`, and ShellCheck installed. The Rust workspace is the source of truth for the `gh-wait` and `gh-wait-view` binaries; the TypeScript packages provide typed schema contracts and thin Node/JSR shims that delegate to those binaries.
+Start from a local checkout with the pinned Rust toolchain (`rust-toolchain.toml`), Bun (`1.4.3`), and ShellCheck installed. The Rust workspace is the sole runtime and distribution source for the `gh-wait` and `gh-wait-view` binaries; Bun runs local installer, recovery, schema-generation, and release-readiness verification scripts.
 
 ## Choose a focused check
 
@@ -22,7 +22,6 @@ Use Table 1 to locate the owner of the behavior and run the narrowest applicable
 | `gh-wait` CLI binary & E2E fixtures | `crates/gh-wait-cli/` | `cargo test -p gh-wait --locked` |
 | `gh-wait-view` TUI binary | `crates/gh-wait-view/` | `cargo test -p gh-wait-view --locked` |
 | Installer & agent skill copy | `install.sh`, `tests/install*.test.ts` | `bash -n install.sh && shellcheck install.sh && bun test tests/install.test.ts tests/install_recovery.test.ts tests/install_skill.test.ts` |
-| npm / JSR shims & consumer isolation | `packages/*/`, `scripts/build.ts` | `bun run build && bun test tests/npm_consumer_isolation.test.ts tests/npm_pack_inventory.test.ts` |
 | Lock-step versions & release workflows | `scripts/versions.ts`, `.github/workflows/` | `bun run versions:check && bun test tests/monorepo.test.ts tests/release_readiness.test.ts` |
 
 _Table 1. Keep `crates/gh-wait-domain` free of IO dependencies (`dependency_boundary`) and regenerate schema artifacts via `bun run generate` rather than hand-editing generated files._
@@ -38,7 +37,6 @@ cargo test --workspace --all-features --locked
 cargo package --workspace --locked
 
 bun run versions:check
-bun run build
 bun run check
 bun run lint
 bash -n install.sh && shellcheck install.sh

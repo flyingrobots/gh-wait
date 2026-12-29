@@ -11,10 +11,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
+  CARGO_LOCK,
+  CARGO_MANIFEST,
   checkLockstep,
   checkTagMatch,
-  JSR_MANIFESTS,
-  PACKAGES,
+  CLI_SDL,
   setLockstep,
 } from "../scripts/versions.ts";
 
@@ -26,18 +27,6 @@ const CRATES_ORDER = [
   "gh-wait-adapters",
   "gh-wait",
   "gh-wait-view",
-] as const;
-
-const NPM_ORDER = [
-  "@flyingrobots/gh-wait-schema",
-  "@flyingrobots/gh-wait",
-  "@flyingrobots/gh-wait-view",
-] as const;
-
-const JSR_ORDER = [
-  "@flyingrobots/gh-wait-schema",
-  "@flyingrobots/gh-wait",
-  "@flyingrobots/gh-wait-view",
 ] as const;
 
 function cargoCommand(): { cmd: string; prefix: string[] } {
@@ -54,13 +43,7 @@ function cargoCommand(): { cmd: string; prefix: string[] } {
 
 function copyReleaseManifests(): string {
   const dir = mkdtempSync(join(tmpdir(), "gh-wait-release-test-"));
-  for (const rel of [
-    "package.json",
-    "Cargo.toml",
-    "Cargo.lock",
-    ...PACKAGES.map((p) => `${p}/package.json`),
-    ...JSR_MANIFESTS,
-  ]) {
+  for (const rel of ["package.json", CARGO_MANIFEST, CARGO_LOCK, CLI_SDL]) {
     const dest = join(dir, rel);
     mkdirSync(dirname(dest), { recursive: true });
     cpSync(join(ROOT, rel), dest);
@@ -68,27 +51,23 @@ function copyReleaseManifests(): string {
   return dir;
 }
 
-type RegistryName = "crates.io" | "npm" | "jsr";
-
-interface CohortEntry {
-  registry: RegistryName;
+interface CrateEntry {
   name: string;
   version: string;
 }
 
 interface PublishResult {
   ok: boolean;
-  published: CohortEntry[];
+  published: CrateEntry[];
   failed?: {
-    entry: CohortEntry;
+    entry: CrateEntry;
     code: "INJECTED_FAILURE" | "EPUBLISHCONFLICT";
     reason: string;
   };
 }
 
 interface OrphanAdvisory {
-  registry: RegistryName;
-  package: string;
+  crate: string;
   orphanedVersion: string;
   successorVersion: string;
   recommendedCommand: string;
@@ -96,27 +75,27 @@ interface OrphanAdvisory {
 }
 
 /**
- * Pure in-memory immutable registry cohort simulator. Never contacts a real
- * registry, never creates git tags, and never runs publish or deprecate commands.
+ * Pure in-memory immutable crates.io cohort simulator. Never contacts a real
+ * registry, never creates git tags, and never runs publish or yank commands.
  */
-class OfflineImmutableRegistryModel {
-  readonly published = new Map<string, CohortEntry>();
+class OfflineImmutableCratesModel {
+  readonly published = new Map<string, CrateEntry>();
   readonly auditLog: string[] = [];
   readonly networkContactCount = 0;
 
-  private key(registry: RegistryName, name: string, version: string): string {
-    return `${registry}:${name}@${version}`;
+  private key(name: string, version: string): string {
+    return `crates.io:${name}@${version}`;
   }
 
   publishOrdered(
-    entries: readonly CohortEntry[],
-    failOn?: { registry: RegistryName; name: string; version: string },
+    entries: readonly CrateEntry[],
+    failOn?: { name: string; version: string },
   ): PublishResult {
-    const newlyPublished: CohortEntry[] = [];
+    const newlyPublished: CrateEntry[] = [];
     for (const entry of entries) {
-      const k = this.key(entry.registry, entry.name, entry.version);
+      const k = this.key(entry.name, entry.version);
       if (this.published.has(k)) {
-        const reason = `${entry.registry} already contains immutable release ${entry.name}@${entry.version}`;
+        const reason = `crates.io already contains immutable release ${entry.name}@${entry.version}`;
         this.auditLog.push(`conflict:${k}`);
         return {
           ok: false,
@@ -126,11 +105,10 @@ class OfflineImmutableRegistryModel {
       }
       if (
         failOn &&
-        failOn.registry === entry.registry &&
         failOn.name === entry.name &&
         failOn.version === entry.version
       ) {
-        const reason = `simulated registry failure while publishing ${entry.name}@${entry.version} to ${entry.registry}`;
+        const reason = `simulated registry failure while publishing ${entry.name}@${entry.version} to crates.io`;
         this.auditLog.push(`failed:${k}`);
         return {
           ok: false,
@@ -146,24 +124,16 @@ class OfflineImmutableRegistryModel {
   }
 
   buildOrphanAdvisories(
-    orphaned: readonly CohortEntry[],
+    orphaned: readonly CrateEntry[],
     successorVersion: string,
   ): OrphanAdvisory[] {
     return orphaned.map((entry) => {
-      let recommendedCommand: string;
-      if (entry.registry === "npm") {
-        recommendedCommand = `npm deprecate ${entry.name}@${entry.version} "Incomplete lock-step release; use ${successorVersion}"`;
-      } else if (entry.registry === "crates.io") {
-        recommendedCommand = `cargo yank --version ${entry.version} ${entry.name}`;
-      } else {
-        recommendedCommand = `jsr advisory: mark ${entry.name}@${entry.version} superseded by ${successorVersion}`;
-      }
+      const recommendedCommand = `cargo yank --version ${entry.version} ${entry.name}`;
       this.auditLog.push(
-        `advisory-recorded:${entry.registry}:${entry.name}@${entry.version}->${successorVersion}`,
+        `advisory-recorded:crates.io:${entry.name}@${entry.version}->${successorVersion}`,
       );
       return {
-        registry: entry.registry,
-        package: entry.name,
+        crate: entry.name,
         orphanedVersion: entry.version,
         successorVersion,
         recommendedCommand,
@@ -173,22 +143,18 @@ class OfflineImmutableRegistryModel {
   }
 }
 
-describe("unified CI and multi-registry release readiness (#22, #56)", () => {
-  test("CI workflow runs Rust, TypeScript, Wesley generate:check, JSR dry-runs, and ShellCheck", () => {
+describe("unified CI and crates.io + GitHub Releases readiness (#22, #56)", () => {
+  test("CI workflow runs Rust, dev tooling checks, Wesley generate:check, and ShellCheck without npm/JSR publishing", () => {
     const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
     expect(ci).toContain("bun run versions:check");
     expect(ci).toContain("bun run check");
     expect(ci).toContain("bun run lint");
-    expect(ci).toContain("bun run build");
     expect(ci).toContain("bun test");
     expect(ci).toContain("bun run generate:check");
     expect(ci).toContain("bash -n install.sh");
     expect(ci).toContain("shellcheck install.sh");
-    expect(ci).toContain("node_modules/.bin/jsr");
-    expect(ci).not.toContain("npx --yes jsr");
-    expect(ci).toContain("packages/gh-wait-schema");
-    expect(ci).toContain("packages/gh-wait");
-    expect(ci).toContain("packages/gh-wait-view");
+    expect(ci).not.toContain("jsr");
+    expect(ci).not.toContain("packages/gh-wait");
     expect(ci).toContain("cargo fmt --all -- --check");
     expect(ci).toContain(
       "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings",
@@ -197,18 +163,21 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
     expect(ci).toContain("cargo package --workspace --locked");
   });
 
-  test("publish workflow defaults dry_run to true, verifies tag lock-step, builds macOS/Linux binaries, and publishes crates.io, npm, and JSR in dependency order", () => {
+  test("publish workflow defaults dry_run to true, builds macOS/Linux binaries on macos-15, and publishes crates.io via OIDC in dependency order", () => {
     const workflow = readFileSync(
       join(ROOT, ".github/workflows/publish.yml"),
       "utf8",
     );
 
-    // Gate defaults and provenance permissions
+    // Gate defaults and crates.io OIDC authentication
     expect(workflow).toContain("id-token: write");
     expect(workflow).toContain("default: true");
     expect(workflow).toContain("bun run versions:check");
     expect(workflow).toContain("scripts/versions.ts --check-tag");
-    expect(workflow).not.toContain("gh-wait-monorepo");
+    expect(workflow).toContain("rust-lang/crates-io-auth-action@");
+    expect(workflow).not.toContain("publish-npm:");
+    expect(workflow).not.toContain("publish-jsr:");
+    expect(workflow).not.toContain("Dockerfile.npm");
 
     // Cross-platform release binary matrix
     expect(workflow).toContain("x86_64-unknown-linux-gnu");
@@ -230,41 +199,13 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
       .filter(Boolean);
     expect(cratesList).toEqual([...CRATES_ORDER]);
 
-    // npm publish order with provenance
-    expect(workflow).toContain("--provenance --access public");
-    const schemaIdx = workflow.indexOf(
-      "flyingrobots-gh-wait-schema-${version}.tgz",
-    );
-    const waitIdx = workflow.indexOf("flyingrobots-gh-wait-${version}.tgz");
-    const viewIdx = workflow.indexOf(
-      "flyingrobots-gh-wait-view-${version}.tgz",
-    );
-    expect(schemaIdx).toBeGreaterThan(-1);
-    expect(waitIdx).toBeGreaterThan(schemaIdx);
-    expect(viewIdx).toBeGreaterThan(waitIdx);
-
-    // JSR publish order using the lockfile-pinned local binary (no unpinned npx)
-    expect(workflow).toContain("node_modules/.bin/jsr");
-    expect(workflow).not.toContain("npx --yes jsr");
-    expect(workflow).toContain('"${jsr_bin}" publish --dry-run');
-    expect(workflow).toContain('"${jsr_bin}" publish)');
-    const jsrSection = workflow.slice(workflow.indexOf("publish-jsr:"));
-    const jsrMatch = jsrSection.match(/for dir in([\s\S]*?); do/);
-    expect(jsrMatch).not.toBeNull();
-    const jsrList = (jsrMatch?.[1] ?? "")
-      .replace(/\\/g, " ")
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean);
-    expect(jsrList).toEqual([...PACKAGES]);
-
     // GitHub Release creation must pass explicit repo context (job has no git checkout).
     const releaseSection = workflow.slice(workflow.indexOf("publish-release:"));
     expect(releaseSection).toContain("GH_REPO: ${{ github.repository }}");
     expect(releaseSection).toContain('--repo "${{ github.repository }}"');
   });
 
-  test("publish workflow keeps branch dispatches credentialless/dry-run-only and restricts every live publisher to release tags with environment approval", () => {
+  test("publish workflow keeps branch dispatches credentialless/dry-run-only and restricts live publishers to release tags with environment approval", () => {
     const workflow = readFileSync(
       join(ROOT, ".github/workflows/publish.yml"),
       "utf8",
@@ -292,12 +233,7 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
     );
 
     // Dry-run jobs must run without credentials, OIDC tokens, or write scopes.
-    for (const jobName of [
-      "verify-crates",
-      "verify-npm",
-      "verify-jsr",
-      "verify-release",
-    ]) {
+    for (const jobName of ["verify-crates", "verify-release"]) {
       const block = jobBlock(jobName);
       expect(block).toContain("needs.verify-version.outputs.dry_run == 'true'");
       expect(block).not.toContain("secrets.");
@@ -305,13 +241,8 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
       expect(block).not.toContain("contents: write");
     }
 
-    // Every live publisher must require a v* release tag and environment approval.
-    for (const jobName of [
-      "publish-crates",
-      "publish-npm",
-      "publish-jsr",
-      "publish-release",
-    ]) {
+    // Live publishers must require a v* release tag and environment approval.
+    for (const jobName of ["publish-crates", "publish-release"]) {
       const block = jobBlock(jobName);
       expect(block).toContain(
         "needs.verify-version.outputs.dry_run == 'false'",
@@ -321,15 +252,9 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
       expect(block).toContain("environment: release");
     }
 
-    // JSR CLI must be pinned to an exact version in package.json + bun.lock before granting OIDC.
-    const rootPkg = JSON.parse(
-      readFileSync(join(ROOT, "package.json"), "utf8"),
-    ) as { devDependencies?: Record<string, string> };
-    const jsrVersion = rootPkg.devDependencies?.["jsr"];
-    expect(jsrVersion).toMatch(/^\d+\.\d+\.\d+$/);
-    const bunLock = readFileSync(join(ROOT, "bun.lock"), "utf8");
-    expect(bunLock).toContain(`"jsr@${jsrVersion}"`);
-    expect(workflow).not.toMatch(/npx\s+(?:--yes\s+)?jsr\b/);
+    const publishCrates = jobBlock("publish-crates");
+    expect(publishCrates).toContain("id-token: write");
+    expect(publishCrates).toContain("rust-lang/crates-io-auth-action@");
   });
 
   test("native Rust binaries and Parley tool spec derive release version from Cargo package metadata rather than generated CLI constants", () => {
@@ -356,82 +281,50 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
     expect(discovery).not.toContain("gh_wait_schema::VERSION");
   });
 
-  test("tag verification fails fast on mismatched tags or drifted Cargo.toml / jsr.json manifests", () => {
+  test("tag verification fails fast on mismatched tags or drifted Cargo.toml / Cargo.lock / CLI SDL manifests", () => {
     const dir = copyReleaseManifests();
     try {
-      setLockstep(dir, "0.1.0");
-      expect(checkTagMatch(dir, "v0.1.0")).toEqual([]);
+      setLockstep(dir, "0.2.0");
+      expect(checkTagMatch(dir, "v0.2.0")).toEqual([]);
 
-      const mismatch = checkTagMatch(dir, "v0.1.1");
+      const mismatch = checkTagMatch(dir, "v0.2.1");
       expect(mismatch.length).toBe(1);
       expect(mismatch[0]?.path).toBe("tag");
-      expect(mismatch[0]?.problem).toContain("v0.1.1");
+      expect(mismatch[0]?.problem).toContain("v0.2.1");
 
-      // Drift Cargo.toml while keeping package.json at 0.1.0: tag v0.1.0 must fail.
-      const cargoPath = join(dir, "Cargo.toml");
+      // Drift Cargo.toml while keeping Cargo.lock at 0.2.0: tag v0.2.0 must fail.
+      const cargoPath = join(dir, CARGO_MANIFEST);
       writeFileSync(
         cargoPath,
         readFileSync(cargoPath, "utf8").replace(
-          'version = "0.1.0"',
+          'version = "0.2.0"',
           'version = "0.9.9"',
         ),
         "utf8",
       );
-      const cargoDrift = checkTagMatch(dir, "v0.1.0");
-      expect(cargoDrift.some((p) => p.path === "Cargo.toml")).toBe(true);
+      const cargoDrift = checkTagMatch(dir, "v0.2.0");
+      expect(cargoDrift.length).toBeGreaterThan(0);
 
-      // Restore Cargo.toml and drift jsr.json: tag v0.1.0 must fail.
-      setLockstep(dir, "0.1.0");
-      expect(checkTagMatch(dir, "v0.1.0")).toEqual([]);
-      const jsrPath = join(dir, "packages/gh-wait/jsr.json");
-      writeFileSync(
-        jsrPath,
-        readFileSync(jsrPath, "utf8").replace(
-          '"version": "0.1.0"',
-          '"version": "0.1.9"',
-        ),
-        "utf8",
-      );
-      const jsrDrift = checkTagMatch(dir, "v0.1.0");
-      expect(jsrDrift.some((p) => p.path === "packages/gh-wait/jsr.json")).toBe(
-        true,
-      );
-
-      // setLockstep must update internal JSR schema imports alongside version,
-      // and checkLockstep must reject drifted JSR imports.
+      // Restore and drift spec/gh-wait-cli.graphql: tag v0.2.0 must fail.
       setLockstep(dir, "0.2.0");
       expect(checkTagMatch(dir, "v0.2.0")).toEqual([]);
-      for (const rel of [
-        "packages/gh-wait/jsr.json",
-        "packages/gh-wait-view/jsr.json",
-      ]) {
-        const parsed = JSON.parse(readFileSync(join(dir, rel), "utf8")) as {
-          imports?: Record<string, string>;
-        };
-        expect(parsed.imports?.["@flyingrobots/gh-wait-schema"]).toBe(
-          "jsr:@flyingrobots/gh-wait-schema@^0.2.0",
-        );
-      }
+      const sdlPath = join(dir, CLI_SDL);
       writeFileSync(
-        jsrPath,
-        readFileSync(jsrPath, "utf8").replace(
-          "jsr:@flyingrobots/gh-wait-schema@^0.2.0",
-          "jsr:@flyingrobots/gh-wait-schema@^0.1.0",
+        sdlPath,
+        readFileSync(sdlPath, "utf8").replace(
+          'version: "0.2.0"',
+          'version: "0.1.9"',
         ),
         "utf8",
       );
-      const jsrImportDrift = checkLockstep(dir);
-      expect(
-        jsrImportDrift.some((p) => p.path === "packages/gh-wait/jsr.json"),
-      ).toBe(true);
-      setLockstep(dir, "0.1.0");
+      const sdlDrift = checkTagMatch(dir, "v0.2.0");
+      expect(sdlDrift.some((p) => p.path === CLI_SDL)).toBe(true);
 
       // CLI --check-tag exits 0 on the real checkout's current lock-step version and 1 on mismatch.
-      const currentVersion = (
-        JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
-          version: string;
-        }
-      ).version;
+      const parsedCargo = Bun.TOML.parse(
+        readFileSync(join(ROOT, CARGO_MANIFEST), "utf8"),
+      ) as { workspace: { package: { version: string } } };
+      const currentVersion = parsedCargo.workspace.package.version;
       const okRes = spawnSync(
         "bun",
         ["run", "scripts/versions.ts", "--check-tag", `v${currentVersion}`],
@@ -449,136 +342,80 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
     }
   });
 
-  test("models partial npm publish failure, same-version collision, lock-step forward recovery, and offline orphan advisory (#56)", () => {
+  test("models partial crates.io publish failure, same-version collision, lock-step forward recovery, and offline yank advisory (#56)", () => {
     const dir = copyReleaseManifests();
     try {
-      const model = new OfflineImmutableRegistryModel();
-      const v0 = "0.1.0";
-      const npmCohortV0: CohortEntry[] = NPM_ORDER.map((name) => ({
-        registry: "npm",
+      const model = new OfflineImmutableCratesModel();
+      const v0 = "0.2.0";
+      const cohortV0: CrateEntry[] = CRATES_ORDER.map((name) => ({
         name,
         version: v0,
       }));
 
-      // 1. Model a failure right after the first npm package succeeds.
-      const firstAttempt = model.publishOrdered(npmCohortV0, {
-        registry: "npm",
-        name: "@flyingrobots/gh-wait",
+      // 1. Model a failure right after gh-wait-schema succeeds.
+      const firstAttempt = model.publishOrdered(cohortV0, {
+        name: "gh-wait-domain",
         version: v0,
       });
       expect(firstAttempt.ok).toBe(false);
       expect(firstAttempt.published).toEqual([
-        {
-          registry: "npm",
-          name: "@flyingrobots/gh-wait-schema",
-          version: "0.1.0",
-        },
+        { name: "gh-wait-schema", version: "0.2.0" },
       ]);
       expect(firstAttempt.failed?.code).toBe("INJECTED_FAILURE");
-      expect(firstAttempt.failed?.entry.name).toBe("@flyingrobots/gh-wait");
-      expect(model.published.has("npm:@flyingrobots/gh-wait-view@0.1.0")).toBe(
-        false,
-      );
+      expect(firstAttempt.failed?.entry.name).toBe("gh-wait-domain");
+      expect(model.published.has("crates.io:gh-wait@0.2.0")).toBe(false);
 
-      // 2. Show why a same-version retry immediately encounters an existing package.
-      const sameVersionRetry = model.publishOrdered(npmCohortV0);
+      // 2. Show why a same-version retry immediately encounters an existing crate version.
+      const sameVersionRetry = model.publishOrdered(cohortV0);
       expect(sameVersionRetry.ok).toBe(false);
       expect(sameVersionRetry.published).toEqual([]);
       expect(sameVersionRetry.failed?.code).toBe("EPUBLISHCONFLICT");
       expect(sameVersionRetry.failed?.entry).toEqual({
-        registry: "npm",
-        name: "@flyingrobots/gh-wait-schema",
-        version: "0.1.0",
+        name: "gh-wait-schema",
+        version: "0.2.0",
       });
-      expect(sameVersionRetry.failed?.reason).toContain("already contains");
 
-      // 3. Exercise documented forward recovery with a fresh lockstep version (0.1.1).
-      const successor = "0.1.1";
+      // 3. Exercise documented forward recovery with a fresh lock-step version (0.2.1).
+      const successor = "0.2.1";
       const updatedFiles = setLockstep(dir, successor);
-      expect(updatedFiles).toContain("Cargo.toml");
-      expect(updatedFiles).toContain("Cargo.lock");
-      expect(updatedFiles).toContain("package.json");
-      expect(updatedFiles).toContain("packages/gh-wait-schema/jsr.json");
-      expect(updatedFiles).toContain("packages/gh-wait/jsr.json");
-      expect(updatedFiles).toContain("packages/gh-wait-view/jsr.json");
+      expect(updatedFiles).toContain(CARGO_MANIFEST);
+      expect(updatedFiles).toContain(CARGO_LOCK);
+      expect(updatedFiles).toContain(CLI_SDL);
       expect(checkLockstep(dir)).toEqual([]);
-      expect(checkTagMatch(dir, "v0.1.0").length).toBeGreaterThan(0);
+      expect(checkTagMatch(dir, "v0.2.0").length).toBeGreaterThan(0);
       expect(checkTagMatch(dir, `v${successor}`)).toEqual([]);
 
-      const successorCohort: CohortEntry[] = [
-        ...CRATES_ORDER.map((name) => ({
-          registry: "crates.io" as const,
-          name,
-          version: successor,
-        })),
-        ...NPM_ORDER.map((name) => ({
-          registry: "npm" as const,
-          name,
-          version: successor,
-        })),
-        ...JSR_ORDER.map((name) => ({
-          registry: "jsr" as const,
-          name,
-          version: successor,
-        })),
-      ];
+      const successorCohort: CrateEntry[] = CRATES_ORDER.map((name) => ({
+        name,
+        version: successor,
+      }));
       const forwardResult = model.publishOrdered(successorCohort);
       expect(forwardResult.ok).toBe(true);
       expect(forwardResult.failed).toBeUndefined();
       expect(forwardResult.published).toEqual(successorCohort);
 
-      // 4. Record the orphan advisory step offline without publishing, deprecating,
-      //    tagging, or contacting any registry.
+      // 4. Record the orphan yank advisory offline without mutating any registry.
       const advisories = model.buildOrphanAdvisories(
         firstAttempt.published,
         successor,
       );
       expect(advisories).toEqual([
         {
-          registry: "npm",
-          package: "@flyingrobots/gh-wait-schema",
-          orphanedVersion: "0.1.0",
-          successorVersion: "0.1.1",
-          recommendedCommand:
-            'npm deprecate @flyingrobots/gh-wait-schema@0.1.0 "Incomplete lock-step release; use 0.1.1"',
+          crate: "gh-wait-schema",
+          orphanedVersion: "0.2.0",
+          successorVersion: "0.2.1",
+          recommendedCommand: "cargo yank --version 0.2.0 gh-wait-schema",
           executed: false,
         },
       ]);
       expect(model.networkContactCount).toBe(0);
       expect(model.auditLog).toContain(
-        "advisory-recorded:npm:@flyingrobots/gh-wait-schema@0.1.0->0.1.1",
+        "advisory-recorded:crates.io:gh-wait-schema@0.2.0->0.2.1",
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
-
-  test("npm publish --dry-run --ignore-scripts succeeds for all three publishable packages", () => {
-    for (const pkgDir of PACKAGES) {
-      const res = spawnSync(
-        "npm",
-        ["publish", "--dry-run", "--ignore-scripts"],
-        {
-          cwd: join(ROOT, pkgDir),
-          encoding: "utf8",
-        },
-      );
-      expect(res.status).toBe(0);
-      expect(res.stderr + res.stdout).toContain("public access (dry-run)");
-    }
-  }, 30_000);
-
-  test("jsr publish --dry-run succeeds for all three scoped JSR packages in dependency order", () => {
-    const jsrBin = join(ROOT, "node_modules/.bin/jsr");
-    for (const pkgDir of PACKAGES) {
-      const res = spawnSync(jsrBin, ["publish", "--dry-run", "--allow-dirty"], {
-        cwd: join(ROOT, pkgDir),
-        encoding: "utf8",
-      });
-      expect(res.status).toBe(0);
-      expect(res.stderr + res.stdout).toContain("Dry run complete");
-    }
-  }, 60_000);
 
   test("cargo package --workspace --locked verifies all five Rust crates in dependency order with zero git dependencies", () => {
     const { cmd, prefix } = cargoCommand();

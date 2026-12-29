@@ -2,10 +2,6 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import {
-  SNAPSHOT_SCHEMA_REF,
-  snapshotSchema,
-} from "@flyingrobots/gh-wait-schema";
 const root = resolve(z.string().min(1).parse(process.argv[2]));
 const sha = "a".repeat(40);
 const url = "https://github.com/example/recovery/pull/1";
@@ -16,6 +12,13 @@ const injection = z
   .parse(read("injection.json"));
 
 const repoRoot = resolve(import.meta.dir, "..");
+const SNAPSHOT_SCHEMA_REF = { id: "gh-wait.snapshot", version: "1.1.0" } as const;
+const snapshotSchema = JSON.parse(
+  readFileSync(
+    join(repoRoot, "crates/gh-wait-schema/schemas/gh-wait.snapshot.schema.json"),
+    "utf8",
+  ),
+) as JsonSchemaNode;
 const parleySchemaDir = join(
   repoRoot,
   "crates/gh-wait-adapters/tests/fixtures/parley-vous-schemas",

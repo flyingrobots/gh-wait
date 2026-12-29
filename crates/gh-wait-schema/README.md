@@ -3,7 +3,7 @@ title: gh-wait-schema crate
 summary: Reference for the pure Rust contract crate exposing Wesley-generated Parley-vous types, standalone CLI parser, and embedded Draft 2020-12 JSON Schema.
 type: reference
 created: 2026-12-28T04:00:00-08:00
-updated: 2026-12-28T06:52:00-08:00
+updated: 2026-12-28T21:10:00-08:00
 visibility: public
 authors:
   - James Ross
@@ -23,7 +23,7 @@ Table 1 lists the public modules and constants exported by `gh-wait-schema`.
 | `messages` (`src/generated/messages.rs`) | `wesley-parley-vous rust` from `spec/gh-wait.graphql` | Generated `GhWaitSnapshot`, `GhWaitSnapshotOutcome`, `GhWaitSnapshotTrigger`, `PendingItem`, `EtaEstimate`, and `SchemaRef`. |
 | `cli` (`src/generated/cli/cli.rs`) | `wesley-cli generate --target rust` from `spec/gh-wait-cli.graphql` | Generated `parse_cli`, `parse_cli_os`, `render_usage`, command argument structs, `CliAction`, `CliDiagnostic`, `CliError`, `INVOCATION_SCHEMA_JSON`, and `COMMAND_ARG_SCHEMAS`. |
 | `SNAPSHOT_SCHEMA_REF` | Hand-maintained wrapper in `src/lib.rs` | Constant tuple `("gh-wait.snapshot", "1.1.0")`. |
-| `SNAPSHOT_SCHEMA_JSON` | Embedded `schemas/gh-wait.snapshot.schema.json` | Authoritative Draft 2020-12 JSON Schema mirrored from `packages/gh-wait-schema/schemas/gh-wait.snapshot.schema.json`. |
+| `SNAPSHOT_SCHEMA_JSON` | Embedded `schemas/gh-wait.snapshot.schema.json` | Authoritative Draft 2020-12 JSON Schema generated from `spec/gh-wait.graphql`. |
 | `snapshot_schema_ref()` | Hand-maintained wrapper in `src/lib.rs` | Helper constructing a `SchemaRef` for `gh-wait.snapshot` v1.1.0. |
 
 _Table 1. Public API surface of `crates/gh-wait-schema`. Generated modules stay strictly separated from hand-maintained wrappers._
@@ -32,14 +32,14 @@ All downstream Rust crates consume these types as the single contract source of 
 
 ## Regeneration
 
-Never hand-edit files under `src/generated/` or `schemas/`. Regenerate and verify all JSON Schema (including the `crates/gh-wait-schema/schemas/` mirror), TypeScript, and Rust outputs hermetically from the repository root with the runnable commands in Listing 1.
+Never hand-edit files under `src/generated/` or `schemas/`. Regenerate and verify all JSON Schema and Rust outputs hermetically from the repository root with the runnable commands in Listing 1.
 
 ```sh
 bun run generate
 bun run generate:check
 ```
 
-_Listing 1. Runnable hermetic Wesley regeneration and parity check commands. `generate:check` verifies every SHA-256 digest recorded in `packages/gh-wait-schema/schemas/manifest.json`._
+_Listing 1. Runnable hermetic Wesley regeneration and parity check commands. `generate:check` verifies every SHA-256 digest recorded in `crates/gh-wait-schema/schemas/manifest.json`._
 
 Regeneration runs offline inside Docker (`--network=none`) after fetching pinned generator versions.
 

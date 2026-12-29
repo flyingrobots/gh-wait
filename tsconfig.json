@@ -12,12 +12,7 @@
     "skipLibCheck": true,
     "noImplicitOverride": true,
     "resolveJsonModule": true,
-    "types": ["bun"],
-    "paths": {
-      "@flyingrobots/gh-wait-schema": [
-        "./packages/gh-wait-schema/src/index.ts"
-      ]
-    }
+    "types": ["bun"]
   },
-  "include": ["packages/*/src", "tests", "scripts", "experiments"]
+  "include": ["tests", "scripts", "experiments"]
 }

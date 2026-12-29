@@ -5,55 +5,19 @@
     "": {
       "name": "gh-wait",
       "devDependencies": {
-        "@flyingrobots/gh-wait-schema": "0.2.0",
         "@types/bun": "^1.3.0",
-        "jsr": "0.16.1",
         "prettier": "^3.6.2",
         "typescript": "^5.9.3",
         "zod": "4",
       },
     },
-    "packages/gh-wait": {
-      "name": "@flyingrobots/gh-wait",
-      "version": "0.2.0",
-      "bin": {
-        "gh-wait": "./dist/main.js",
-      },
-      "dependencies": {
-        "@flyingrobots/gh-wait-schema": "0.2.0",
-      },
-    },
-    "packages/gh-wait-schema": {
-      "name": "@flyingrobots/gh-wait-schema",
-      "version": "0.2.0",
-    },
-    "packages/gh-wait-view": {
-      "name": "@flyingrobots/gh-wait-view",
-      "version": "0.2.0",
-      "bin": {
-        "gh-wait-view": "./dist/main.js",
-      },
-      "dependencies": {
-        "@flyingrobots/gh-wait-schema": "0.2.0",
-      },
-    },
   },
   "packages": {
-    "@flyingrobots/gh-wait": ["@flyingrobots/gh-wait@workspace:packages/gh-wait"],
-
-    "@flyingrobots/gh-wait-schema": ["@flyingrobots/gh-wait-schema@workspace:packages/gh-wait-schema"],
-
-    "@flyingrobots/gh-wait-view": ["@flyingrobots/gh-wait-view@workspace:packages/gh-wait-view"],
-
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
     "@types/node": ["@types/node@26.6.12", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=="],
 
     "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
-
-    "jsr": ["jsr@0.16.1", "", { "dependencies": { "node-stream-zip": "^1.15.0" }, "bin": { "jsr": "dist/bin.js" } }, "sha512-a2BCF8RTDRmyijQfMIulEuzqNVFvUxKm7MgCijtNMuapV2O5qeI59ifvxH1+iQ6jcsFAkJXsxOlwrnGP11lFVw=="],
-
-    "node-stream-zip": ["node-stream-zip@1.17.0", "", {}, "sha512-+jPSSbGsth/YEq/5DbqkE+egYT+LfcOYBwtq8ZMOSYzdsBgw9hmjHGyQb1cE6OWrYVaS3lmBTNTf/7vBR0G8nQ=="],
 
     "prettier": ["prettier@3.10.2", "", { "bin": { "prettier": "bin/prettier.cjs" } }, "sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ=="],
 

@@ -96,11 +96,12 @@ VERSION="${VERSION:?set VERSION to the release semver, e.g. 0.2.0}"
 PLATFORM="${PLATFORM:?set PLATFORM to linux-x86_64, macos-arm64, or macos-x86_64}"
 ARCHIVE="gh-wait-v${VERSION}-${PLATFORM}.tar.gz"
 
-gh release download "v${VERSION}" --repo flyingrobots/gh-wait -p "${ARCHIVE}" -p "SHA256SUMS.txt"
-grep "  ${ARCHIVE}\$" SHA256SUMS.txt | shasum -a 256 -c -
-tar -xzf "${ARCHIVE}"
-install -m 755 "gh-wait-v${VERSION}-${PLATFORM}/gh-wait" "${HOME}/.local/bin/gh-wait"
-install -m 755 "gh-wait-v${VERSION}-${PLATFORM}/gh-wait-view" "${HOME}/.local/bin/gh-wait-view"
+gh release download "v${VERSION}" --repo flyingrobots/gh-wait -p "${ARCHIVE}" -p "SHA256SUMS.txt" \
+  && grep "  ${ARCHIVE}\$" SHA256SUMS.txt | shasum -a 256 -c - \
+  && tar -xzf "${ARCHIVE}" \
+  && mkdir -p "${HOME}/.local/bin" \
+  && install -m 755 "gh-wait-v${VERSION}-${PLATFORM}/gh-wait" "${HOME}/.local/bin/gh-wait" \
+  && install -m 755 "gh-wait-v${VERSION}-${PLATFORM}/gh-wait-view" "${HOME}/.local/bin/gh-wait-view"
 ```
 
 _Listing 3. Illustrative prebuilt archive download, SHA-256 verification, and install into `~/.local/bin`. On Linux, replace `shasum -a 256 -c -` with `sha256sum -c -`._

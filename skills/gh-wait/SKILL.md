@@ -9,7 +9,7 @@ description: Wait on a GitHub pull request's CI checks or bot review with gh-wai
 
 ## Before the first wait
 
-Run `command -v gh-wait` (or `gh wait --version`) to verify installation. If neither is installed, install the prebuilt GitHub CLI extension with zero Rust toolchain using the runnable command in Listing 1.
+Run `command -v gh-wait` (or `gh wait --version`) to see which variant is installed. If neither is available, install the prebuilt GitHub CLI extension with zero Rust toolchain using the runnable command in Listing 1.
 
 ```sh
 gh extension install flyingrobots/gh-wait
@@ -26,7 +26,7 @@ cd gh-wait && ./install.sh
 
 _Listing 2. Runnable source installation of standalone `gh-wait` and `gh-wait-view` binaries. The installer builds into `~/.gh-wait/bin` and symlinks into `~/.local/bin`._
 
-Before running a live wait, confirm `gh auth status` succeeds with read access and `gh event listen --help` works (it is a preview command of the GitHub CLI).
+When only the GitHub CLI extension is installed (`gh-wait` is not on `PATH`), substitute `gh wait` for `gh-wait` in every wait command below (for example, `gh wait checks ...` and `gh wait review ...`). Before running a live wait, confirm `gh auth status` succeeds with read access and `gh event listen --help` works (it is a preview command of the GitHub CLI).
 
 ## Pin the commit
 

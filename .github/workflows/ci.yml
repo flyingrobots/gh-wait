@@ -29,12 +29,7 @@ jobs:
         with:
           bun-version: 1.4.3
 
-      - name: Install Node 22 for isolated npm consumer tests
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-
-      - name: Install pinned Rust toolchain for installer and consumer tests
+      - name: Install pinned Rust toolchain for installer and recovery tests
         working-directory: gh-wait
         run: |
           rustup toolchain install
@@ -46,17 +41,13 @@ jobs:
         with:
           workspaces: gh-wait -> target
 
-      - name: Install gh-wait dependencies
+      - name: Install dev tooling dependencies
         working-directory: gh-wait
         run: bun install --frozen-lockfile
 
       - name: Verify lock-step versions
         working-directory: gh-wait
         run: bun run versions:check
-
-      - name: Build publishable packages
-        working-directory: gh-wait
-        run: bun run build
 
       - name: Type check
         working-directory: gh-wait
@@ -65,14 +56,6 @@ jobs:
       - name: Check formatting
         working-directory: gh-wait
         run: bun run lint
-
-      - name: Verify JSR dry-run publish for all scoped packages
-        working-directory: gh-wait
-        run: |
-          jsr_bin="${PWD}/node_modules/.bin/jsr"
-          for dir in packages/gh-wait-schema packages/gh-wait packages/gh-wait-view; do
-            (cd "${dir}" && "${jsr_bin}" publish --dry-run)
-          done
 
       # ubuntu-latest ships ShellCheck; print its version so a runner image
       # change that alters the verdict is visible in the log.

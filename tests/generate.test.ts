@@ -13,14 +13,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
   checkFresh,
-  CLI_DIR,
   CLI_SDL,
   DOCKERFILE,
   MANIFEST,
-  MESSAGES_TS,
   readConfig,
   RUST_DIR,
-  RUST_SCHEMAS_DIR,
   SCHEMAS_DIR,
   SDL,
   writeGenerated,
@@ -41,13 +38,7 @@ function copyFixtureTree(): string {
     CLI_SDL,
     DOCKERFILE,
     MANIFEST,
-    MESSAGES_TS,
     `${SCHEMAS_DIR}/gh-wait.snapshot.schema.json`,
-    `${RUST_SCHEMAS_DIR}/gh-wait.snapshot.schema.json`,
-    `${CLI_DIR}/cli.parser.ts`,
-    `${CLI_DIR}/cli.provenance.json`,
-    `${CLI_DIR}/cli.schemas.ts`,
-    `${CLI_DIR}/cli.types.ts`,
     ...RUST_ARTIFACTS,
   ]) {
     const dest = join(dir, rel);
@@ -112,6 +103,7 @@ describe("schema generation toolchain", () => {
       "wesley-cli generate spec/gh-wait-cli.graphql --target rust --out-dir out/rust/cli",
     );
     expect(dockerfile).not.toContain("--parley-vous");
+    expect(dockerfile).not.toContain("--target typescript");
   });
 
   test("manifest records generated Rust artifacts and each file exists on disk", () => {
@@ -127,7 +119,7 @@ describe("schema generation toolchain", () => {
     }
   });
 
-  test("checkFresh flags 1-byte mutation, deletion, symlink, and unrecorded files under generated Rust outputs", () => {
+  test("checkFresh flags 1-byte mutation, deletion, symlink, and unrecorded files under generated Rust and schema outputs", () => {
     const cases: Array<{
       name: string;
       mutate: (dir: string) => void;
@@ -183,40 +175,31 @@ describe("schema generation toolchain", () => {
         expectedCode: "rust.symlink",
       },
       {
-        name: "1-byte mutation in mirrored Rust JSON Schema",
+        name: "1-byte mutation in JSON Schema",
         mutate: (dir) =>
-          flipFirstByte(
-            join(dir, RUST_SCHEMAS_DIR, "gh-wait.snapshot.schema.json"),
-          ),
-        expectedCode: "rust_schema.stale",
+          flipFirstByte(join(dir, SCHEMAS_DIR, "gh-wait.snapshot.schema.json")),
+        expectedCode: "schema.stale",
       },
       {
-        name: "missing mirrored Rust JSON Schema",
+        name: "missing JSON Schema",
         mutate: (dir) =>
-          rmSync(join(dir, RUST_SCHEMAS_DIR, "gh-wait.snapshot.schema.json")),
-        expectedCode: "rust_schema.missing",
+          rmSync(join(dir, SCHEMAS_DIR, "gh-wait.snapshot.schema.json")),
+        expectedCode: "schema.missing",
       },
       {
-        name: "unrecorded file in mirrored Rust JSON Schema dir",
+        name: "unrecorded file in JSON Schema dir",
         mutate: (dir) =>
-          writeFileSync(
-            join(dir, RUST_SCHEMAS_DIR, "rogue.schema.json"),
-            "{}\n",
-          ),
-        expectedCode: "rust_schema.unrecorded",
+          writeFileSync(join(dir, SCHEMAS_DIR, "rogue.schema.json"), "{}\n"),
+        expectedCode: "schema.unrecorded",
       },
       {
-        name: "symlinked mirrored Rust JSON Schema",
+        name: "symlinked JSON Schema",
         mutate: (dir) => {
-          const target = join(
-            dir,
-            RUST_SCHEMAS_DIR,
-            "gh-wait.snapshot.schema.json",
-          );
+          const target = join(dir, SCHEMAS_DIR, "gh-wait.snapshot.schema.json");
           if (existsSync(target)) rmSync(target);
           symlinkSync(join(dir, SDL), target);
         },
-        expectedCode: "rust_schema.symlink",
+        expectedCode: "schema.symlink",
       },
     ];
 
@@ -232,7 +215,7 @@ describe("schema generation toolchain", () => {
     }
   });
 
-  test("checkFresh flags hand-edited SDL, CLI SDL, schema, TypeScript, CLI parser, Dockerfile, config, and extra files", () => {
+  test("checkFresh flags hand-edited SDL, CLI SDL, Dockerfile, config, and missing manifest", () => {
     const cases: Array<{
       name: string;
       mutate: (dir: string) => void;
@@ -268,33 +251,6 @@ describe("schema generation toolchain", () => {
           writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
         },
         expectedCode: "generator.stale",
-      },
-      {
-        name: "hand-edited JSON Schema",
-        mutate: (dir) =>
-          writeFileSync(
-            join(dir, SCHEMAS_DIR, "gh-wait.snapshot.schema.json"),
-            "{}\n",
-          ),
-        expectedCode: "schema.stale",
-      },
-      {
-        name: "hand-edited TypeScript bindings",
-        mutate: (dir) =>
-          writeFileSync(join(dir, MESSAGES_TS), "export interface Broken {}\n"),
-        expectedCode: "typescript.stale",
-      },
-      {
-        name: "hand-edited CLI parser",
-        mutate: (dir) =>
-          writeFileSync(join(dir, CLI_DIR, "cli.parser.ts"), "// tampered\n"),
-        expectedCode: "cli.stale",
-      },
-      {
-        name: "unrecorded schema file",
-        mutate: (dir) =>
-          writeFileSync(join(dir, SCHEMAS_DIR, "rogue.schema.json"), "{}\n"),
-        expectedCode: "schema.unrecorded",
       },
       {
         name: "missing manifest",
@@ -337,8 +293,6 @@ describe("schema generation toolchain", () => {
             [`${SCHEMAS_DIR}/gh-wait.snapshot.schema.json`]:
               Buffer.from("{}\n"),
           },
-          typescript: Buffer.from("// ts\n"),
-          cli: { [`${CLI_DIR}/cli.parser.ts`]: Buffer.from("// cli\n") },
           rust: {
             [`${RUST_DIR}/messages.rs`]: Buffer.from("// overwritten\n"),
           },
@@ -349,22 +303,5 @@ describe("schema generation toolchain", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  test("Dockerfile.npm copies crates/gh-wait-schema/schemas and src/generated before offline generate:check", () => {
-    const dockerfileNpm = readFileSync(join(ROOT, "Dockerfile.npm"), "utf8");
-    const copySchemasIdx = dockerfileNpm.indexOf(
-      "COPY crates/gh-wait-schema/schemas ./crates/gh-wait-schema/schemas",
-    );
-    const copyIdx = dockerfileNpm.indexOf(
-      "COPY crates/gh-wait-schema/src/generated ./crates/gh-wait-schema/src/generated",
-    );
-    const checkIdx = dockerfileNpm.indexOf(
-      "bun run generate:check -- --offline",
-    );
-    expect(copySchemasIdx).toBeGreaterThan(-1);
-    expect(copyIdx).toBeGreaterThan(-1);
-    expect(checkIdx).toBeGreaterThan(copySchemasIdx);
-    expect(checkIdx).toBeGreaterThan(copyIdx);
   });
 });

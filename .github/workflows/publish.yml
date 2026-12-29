@@ -1,5 +1,10 @@
 name: Publish
 
+# Releases are driven strictly by explicit version tags (`vX.Y.Z`) or manual
+# workflow_dispatch runs. Manual runs default to `dry_run: true` and are
+# credentialless (they never mint OIDC tokens, read secrets, or publish).
+# Live publication runs only on `refs/tags/v*` with `dry_run: false` and
+# requires approval on the `release` GitHub Environment.
 on:
   push:
     tags:
@@ -7,16 +12,13 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Verify crates, npm tarballs, JSR packages, and release binaries without publishing"
+        description: "Verify crates.io packaging and build release binaries without publishing"
+        required: false
         type: boolean
         default: true
 
 permissions:
   contents: read
-
-concurrency:
-  group: publish-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   verify-version:
@@ -24,8 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      version: ${{ steps.meta.outputs.version }}
-      dry_run: ${{ steps.meta.outputs.dry_run }}
+      version: ${{ steps.check.outputs.version }}
+      dry_run: ${{ steps.check.outputs.dry_run }}
     steps:
       - name: Check out gh-wait
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,23 +39,23 @@ jobs:
         with:
           bun-version: 1.4.3
 
-      - name: Verify lock-step version across Cargo.toml, package.json, and jsr.json
-        id: meta
+      - name: Verify lock-step version across Cargo.toml, Cargo.lock, and spec/gh-wait-cli.graphql
+        id: check
         env:
           EVENT_NAME: ${{ github.event_name }}
-          INPUT_DRY_RUN: ${{ inputs.dry_run }}
           RELEASE_REF: ${{ github.ref }}
           RELEASE_TAG: ${{ github.ref_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
           bun run versions:check
+          version="$(bun -e 'const fs = require("node:fs"); const parsed = Bun.TOML.parse(fs.readFileSync("Cargo.toml", "utf8")); console.log(parsed.workspace.package.version);')"
           if [[ "${RELEASE_REF}" == refs/tags/v* ]]; then
             bun run scripts/versions.ts --check-tag "${RELEASE_TAG}"
           fi
-          version="$(bun -e 'const p = await Bun.file("package.json").json(); console.log(p.version);')"
           if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
             if [[ "${INPUT_DRY_RUN}" == "false" ]]; then
               if [[ "${RELEASE_REF}" != refs/tags/v* ]]; then
-                echo "error: live workflow_dispatch (dry_run=false) requires a release tag (refs/tags/v*); got ${RELEASE_REF}" >&2
+                echo "error: live publication requires a release tag (refs/tags/v*); workflow_dispatch on ${RELEASE_REF} is dry-run only" >&2
                 exit 1
               fi
               dry_run="false"
@@ -180,89 +182,9 @@ jobs:
           cargo package --workspace --locked
           cargo publish --dry-run --workspace --locked
 
-  verify-npm:
-    name: Dry-run npm tarballs inside Wesley Docker image
-    needs: [verify-version, build-binaries]
-    if: needs.verify-version.outputs.dry_run == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - name: Check out gh-wait
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Node 22 for tarball inspection
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-
-      - name: Build and inspect npm tarballs inside Wesley Docker image
-        env:
-          VERSION: ${{ needs.verify-version.outputs.version }}
-        run: |
-          wesley=$(node -p "require('./package.json').config.wesley")
-          wesley_pv=$(node -p "require('./package.json').config.wesleyParleyVous")
-          wesley_cli=$(node -p "require('./package.json').config.wesleyCliRev")
-          docker build -f Dockerfile.npm \
-            --build-arg "WESLEY=${wesley}" \
-            --build-arg "WESLEY_PARLEY_VOUS=${wesley_pv}" \
-            --build-arg "WESLEY_CLI_REV=${wesley_cli}" \
-            --target tarballs \
-            --output type=local,dest=dist-tarballs \
-            .
-          ls -la dist-tarballs
-          version="${VERSION}"
-          for pkg in \
-            "flyingrobots-gh-wait-schema-${version}.tgz" \
-            "flyingrobots-gh-wait-${version}.tgz" \
-            "flyingrobots-gh-wait-view-${version}.tgz"; do
-            echo "dry-run: verified dist-tarballs/${pkg}"
-            tar -tzf "dist-tarballs/${pkg}"
-          done
-
-  verify-jsr:
-    name: Dry-run TypeScript JSR packages
-    needs: [verify-version, build-binaries]
-    if: needs.verify-version.outputs.dry_run == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Check out gh-wait
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install pinned Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.3
-
-      - name: Install Node 22 for JSR CLI
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-
-      - name: Install workspace dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Dry-run JSR publish in lock-step dependency order
-        run: |
-          jsr_bin="${PWD}/node_modules/.bin/jsr"
-          for dir in \
-            packages/gh-wait-schema \
-            packages/gh-wait \
-            packages/gh-wait-view; do
-            (cd "${dir}" && "${jsr_bin}" publish --dry-run)
-          done
-
   verify-release:
     name: Verify GitHub Release archive checksums (dry-run)
-    needs: [verify-version, build-binaries, verify-crates, verify-npm, verify-jsr]
+    needs: [verify-version, build-binaries, verify-crates]
     if: needs.verify-version.outputs.dry_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -297,6 +219,7 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      id-token: write
     steps:
       - name: Check out gh-wait
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -315,10 +238,30 @@ jobs:
       - name: Verify workspace packaging
         run: cargo package --workspace --locked
 
+      - name: Determine crates.io authentication mode
+        id: auth-mode
+        env:
+          BOOTSTRAP_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [[ -n "${BOOTSTRAP_TOKEN}" ]]; then
+            echo "use_oidc=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "use_oidc=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Authenticate with crates.io via OIDC Trusted Publishing
+        id: crates-io-auth
+        if: steps.auth-mode.outputs.use_oidc == 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
       - name: Publish crates in lock-step dependency order
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.crates-io-auth.outputs.token }}
         run: |
+          if [[ -z "${CARGO_REGISTRY_TOKEN}" ]]; then
+            echo "error: no crates.io token available from OIDC Trusted Publishing or CARGO_REGISTRY_TOKEN bootstrap secret" >&2
+            exit 1
+          fi
           for crate in \
             gh-wait-schema \
             gh-wait-domain \
@@ -328,103 +271,9 @@ jobs:
             cargo publish --locked -p "${crate}"
           done
 
-  publish-npm:
-    name: Build in Wesley Docker image and publish to npm
-    needs: [verify-version, build-binaries]
-    if: >-
-      needs.verify-version.outputs.dry_run == 'false' &&
-      github.ref_type == 'tag' &&
-      startsWith(github.ref, 'refs/tags/v')
-    environment: release
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Check out gh-wait
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Node 22 for npm publish
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-          registry-url: "https://registry.npmjs.org"
-
-      - name: Build and verify npm tarballs inside Wesley Docker image
-        run: |
-          wesley=$(node -p "require('./package.json').config.wesley")
-          wesley_pv=$(node -p "require('./package.json').config.wesleyParleyVous")
-          wesley_cli=$(node -p "require('./package.json').config.wesleyCliRev")
-          docker build -f Dockerfile.npm \
-            --build-arg "WESLEY=${wesley}" \
-            --build-arg "WESLEY_PARLEY_VOUS=${wesley_pv}" \
-            --build-arg "WESLEY_CLI_REV=${wesley_cli}" \
-            --target tarballs \
-            --output type=local,dest=dist-tarballs \
-            .
-          ls -la dist-tarballs
-
-      - name: Publish tarballs in lock-step dependency order
-        env:
-          VERSION: ${{ needs.verify-version.outputs.version }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          version="${VERSION}"
-          for pkg in \
-            "flyingrobots-gh-wait-schema-${version}.tgz" \
-            "flyingrobots-gh-wait-${version}.tgz" \
-            "flyingrobots-gh-wait-view-${version}.tgz"; do
-            npm publish "dist-tarballs/${pkg}" --provenance --access public
-          done
-
-  publish-jsr:
-    name: Publish TypeScript packages to JSR
-    needs: [verify-version, build-binaries]
-    if: >-
-      needs.verify-version.outputs.dry_run == 'false' &&
-      github.ref_type == 'tag' &&
-      startsWith(github.ref, 'refs/tags/v')
-    environment: release
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Check out gh-wait
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install pinned Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.3
-
-      - name: Install Node 22 for JSR CLI
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-
-      - name: Install workspace dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Publish JSR packages in lock-step dependency order
-        run: |
-          jsr_bin="${PWD}/node_modules/.bin/jsr"
-          for dir in \
-            packages/gh-wait-schema \
-            packages/gh-wait \
-            packages/gh-wait-view; do
-            (cd "${dir}" && "${jsr_bin}" publish)
-          done
-
   publish-release:
     name: Publish GitHub Release binaries
-    needs: [verify-version, build-binaries, publish-crates, publish-npm, publish-jsr]
+    needs: [verify-version, build-binaries, publish-crates]
     if: >-
       needs.verify-version.outputs.dry_run == 'false' &&
       github.ref_type == 'tag' &&

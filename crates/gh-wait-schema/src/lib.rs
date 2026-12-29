@@ -4,7 +4,7 @@
 //! and standalone Wesley CLI parser shared across the `gh-wait` Rust workspace.
 //! All generated modules under `src/generated/` are emitted hermetically from
 //! `spec/gh-wait.graphql` and `spec/gh-wait-cli.graphql` and verified
-//! byte-for-byte against `packages/gh-wait-schema/schemas/manifest.json`.
+//! byte-for-byte against `crates/gh-wait-schema/schemas/manifest.json`.
 //!
 //! # Example
 //!

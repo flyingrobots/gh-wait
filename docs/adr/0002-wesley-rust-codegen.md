@@ -21,7 +21,7 @@ authors:
 
 ## Decision
 
-We adopt **Option A**: invoke `wesley-parley-vous rust` and `wesley-cli generate --target rust` (without `--parley-vous`) inside the existing hermetic `--network=none` `generate` stage of [spec/generate/Dockerfile](../../spec/generate/Dockerfile), commit the generated Rust artifacts into `crates/gh-wait-schema/src/generated/`, and verify them byte-for-byte with SHA-256 digests recorded in [packages/gh-wait-schema/schemas/manifest.json](../../packages/gh-wait-schema/schemas/manifest.json) via `bun run generate` and `bun run generate:check`.
+We adopt **Option A**: invoke `wesley-parley-vous rust` and `wesley-cli generate --target rust` (without `--parley-vous`) inside the existing hermetic `--network=none` `generate` stage of [spec/generate/Dockerfile](../../spec/generate/Dockerfile), commit the generated Rust artifacts into `crates/gh-wait-schema/src/generated/`, and verify them byte-for-byte with SHA-256 digests recorded in [crates/gh-wait-schema/schemas/manifest.json](../../crates/gh-wait-schema/schemas/manifest.json) via `bun run generate` and `bun run generate:check`.
 
 No version bumps in [package.json](../../package.json) `config` are required. The currently pinned toolchain versions already support both Rust targets.
 
@@ -34,7 +34,7 @@ We reject **Option B** (running Wesley from a Cargo `build.rs` script) because i
 - [spec/gh-wait.graphql](../../spec/gh-wait.graphql) defines the `gh-wait.snapshot` v1.1.0 Parley-vous output message and its payload types (`SchemaRef`, `PendingItem`, `EtaEstimate`, `GhWaitSnapshot`).
 - [spec/gh-wait-cli.graphql](../../spec/gh-wait-cli.graphql) defines the CLI contract (`checks`, `review`, `view`, and after `flyingrobots/gh-wait#38` / T04 also `run`, `commit`, and `tag`).
 
-Today [spec/generate/Dockerfile](../../spec/generate/Dockerfile) installs the pinned Wesley generators in a `fetch` stage, copies the binaries into a `generate` stage, proves only loopback (`lo`) is present under `--network=none`, and emits Draft 2020-12 JSON Schemas, TypeScript message types, and the TypeScript CLI parser/types. [scripts/generate.ts](../../scripts/generate.ts) writes those artifacts into `packages/gh-wait-schema/` and records input and output SHA-256 digests in [packages/gh-wait-schema/schemas/manifest.json](../../packages/gh-wait-schema/schemas/manifest.json).
+Today [spec/generate/Dockerfile](../../spec/generate/Dockerfile) installs the pinned Wesley generators in a `fetch` stage, copies the binaries into a `generate` stage, proves only loopback (`lo`) is present under `--network=none`, and emits Draft 2020-12 JSON Schemas, TypeScript message types, and the TypeScript CLI parser/types. [scripts/generate.ts](../../scripts/generate.ts) writes those artifacts into `packages/gh-wait-schema/` and records input and output SHA-256 digests in [crates/gh-wait-schema/schemas/manifest.json](../../crates/gh-wait-schema/schemas/manifest.json).
 
 The Rust port needs native Rust message types and a Rust CLI parser generated from the same SDLs, without weakening hermeticity or blocking `crates.io` publication of `gh-wait-schema`, `gh-wait-domain`, `gh-wait-adapters`, `gh-wait-cli`, and `gh-wait-view`.
 
@@ -94,7 +94,7 @@ Command-level notes verified against the pinned sources:
 
 ## Output paths and manifest contract
 
-Every artifact emitted by `out` maps 1-to-1 to a committed repository path and a SHA-256 entry in [packages/gh-wait-schema/schemas/manifest.json](../../packages/gh-wait-schema/schemas/manifest.json):
+Every artifact emitted by `out` maps 1-to-1 to a committed repository path and a SHA-256 entry in [crates/gh-wait-schema/schemas/manifest.json](../../crates/gh-wait-schema/schemas/manifest.json):
 
 | Generator command                                                                              | Docker `out/` path                                                       | Committed repository path                                                                                       | Manifest section                  |
 | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- | --------------------------------- |
@@ -143,7 +143,7 @@ Inspected directly in `wesley-parley-vous@v0.1.0-alpha.3` and `wesley-cli@d64d69
    - Begins with inner doc comments (`//! ...`), so it must be loaded as a module file rather than spliced after items via `include!`.
 2. **`cli/cli.rs` (`wesley-cli generate --target rust`)**:
    - Emits `std`-only command tables (`TOOL`, `VERSION`, `FINGERPRINT`, `COMMANDS`, `lookup`), argument structs (`ChecksArgs`, `ReviewArgs`, `ViewArgs`, plus `RunArgs`, `CommitArgs`, `TagArgs` after `T04`), `CliArgs`, `CliAction`, `CliDiagnostic`, `CliError`, `ParseResult`, Draft 2020-12 JSON Schema constants (`INVOCATION_SCHEMA_JSON`, `COMMAND_ARG_SCHEMAS`, `RESULT_SCHEMAS`), and `parse` / `parse_cli` / `render_usage`.
-   - **Important (`T06` public schema & re-export warning):** Do **not** re-export `cli::RESULT_SCHEMAS` verbatim as the public wire-envelope result schema registry (and avoid colliding `cli::GhWaitSnapshot` with `messages::GhWaitSnapshot`). `cli::RESULT_SCHEMAS` holds the non-envelope GraphQL payload schema (uppercase enums, required `actual`, `additionalProperties: false`, no Parley-vous envelope). Mirror [packages/gh-wait-schema/src/index.ts](../../packages/gh-wait-schema/src/index.ts) by exposing the embedded `gh-wait.snapshot.schema.json` (`SNAPSHOT_SCHEMA_JSON` / `SNAPSHOT_SCHEMA_REF`) as the authoritative wire result schema and re-exporting `messages::GhWaitSnapshot` as the snapshot struct.
+   - **Important (`T06` public schema & re-export warning):** Do **not** re-export `cli::RESULT_SCHEMAS` verbatim as the public wire-envelope result schema registry (and avoid colliding `cli::GhWaitSnapshot` with `messages::GhWaitSnapshot`). `cli::RESULT_SCHEMAS` holds the non-envelope GraphQL payload schema (uppercase enums, required `actual`, `additionalProperties: false`, no Parley-vous envelope). Mirror the former `packages/gh-wait-schema/src/index.ts` pattern by exposing the embedded `gh-wait.snapshot.schema.json` (`SNAPSHOT_SCHEMA_JSON` / `SNAPSHOT_SCHEMA_REF`) as the authoritative wire result schema and re-exporting `messages::GhWaitSnapshot` as the snapshot struct.
    - Begins with the inner attribute `#![allow(dead_code, non_camel_case_types)]`, so it must be loaded as a module file rather than spliced mid-file via `include!`.
 3. **Keeping `src/generated/` strictly generator-owned**:
    - Do not place hand-edited `mod.rs` files inside `crates/gh-wait-schema/src/generated/`. Instead, `crates/gh-wait-schema/src/lib.rs` (hand-maintained in `T06`) declares both modules with `#[path = "..."]`, `#[rustfmt::skip]`, and targeted single-lint `#[allow(..., reason = "...")]` attributes on the outer `mod` declarations — specifically including `clippy::allow_attributes_without_reason` and `missing_docs` (because workspace `Cargo.toml` denies `allow_attributes_without_reason` and `cli.rs` begins with `#![allow(dead_code, non_camel_case_types)]` without a reason), alongside `clippy::struct_excessive_bools` and `clippy::doc_markdown` if needed.
@@ -154,7 +154,7 @@ Inspected directly in `wesley-parley-vous@v0.1.0-alpha.3` and `wesley-cli@d64d69
 ### Option A: Hermetic Docker codegen with committed `.rs` files and manifest SHA-256 checks (chosen)
 
 - **Pros**:
-  - Preserves the proven `--network=none` hermetic generation pipeline documented in [npm distribution](../topics/npm-distribution/README.md#hermetic-wesley-regeneration-proof-18).
+  - Preserves the proven `--network=none` hermetic generation pipeline documented in [release and distribution](../topics/release/README.md).
   - Downstream `crates.io` consumers build `gh-wait` and `gh-wait-schema` with standard `cargo build` and zero dependency on Docker, Bun, or Wesley toolchains.
   - Matches the existing tamper-detection model (`bun run generate:check` in CI and `checkFresh` unit tests in [tests/generate.test.ts](../../tests/generate.test.ts)).
   - Emits all message outputs (JSON Schema, TypeScript, and Rust) from one shared lowered `ir.json` (`spec/gh-wait.graphql`) and both CLI outputs (TypeScript and Rust) via `wesley-cli generate` (`spec/gh-wait-cli.graphql`) inside the same pinned hermetic Docker stage. Because the two SDLs lower separately, cross-contract agreement (such as lowercase message outcome strings versus uppercase CLI enum variants) remains verified by contract tests in `T06` and `T16`.

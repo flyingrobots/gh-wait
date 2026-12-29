@@ -83,12 +83,15 @@ jobs:
           - label: linux-x86_64
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            gh_ext_asset: gh-wait-linux-amd64
           - label: macos-arm64
             os: macos-15
             target: aarch64-apple-darwin
+            gh_ext_asset: gh-wait-darwin-arm64
           - label: macos-x86_64
             os: macos-15
             target: x86_64-apple-darwin
+            gh_ext_asset: gh-wait-darwin-amd64
     steps:
       - name: Check out gh-wait
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,11 +126,12 @@ jobs:
               --bin gh-wait \
               --bin gh-wait-view
 
-      - name: Package release archive and SHA-256 checksum
+      - name: Package release archive, gh extension binary, and SHA-256 checksums
         env:
           VERSION: ${{ needs.verify-version.outputs.version }}
           BUILD_TARGET: ${{ matrix.target }}
           LABEL: ${{ matrix.label }}
+          GH_EXT_ASSET: ${{ matrix.gh_ext_asset }}
         run: |
           archive_root="gh-wait-v${VERSION}-${LABEL}"
           mkdir -p "release-artifacts/${archive_root}"
@@ -137,12 +141,15 @@ jobs:
           chmod 755 "release-artifacts/${archive_root}/gh-wait" "release-artifacts/${archive_root}/gh-wait-view"
           tar -C release-artifacts -czf "release-artifacts/${archive_root}.tar.gz" "${archive_root}"
           rm -rf "release-artifacts/${archive_root}"
+          # Precompiled binary asset for `gh extension install flyingrobots/gh-wait` (`gh wait ...`).
+          cp "target/${BUILD_TARGET}/release/gh-wait" "release-artifacts/${GH_EXT_ASSET}"
+          chmod 755 "release-artifacts/${GH_EXT_ASSET}"
           (
             cd release-artifacts
             if command -v shasum >/dev/null 2>&1; then
-              shasum -a 256 "${archive_root}.tar.gz" > "${archive_root}.tar.gz.sha256"
+              shasum -a 256 "${archive_root}.tar.gz" "${GH_EXT_ASSET}" > "${archive_root}.sha256"
             else
-              sha256sum "${archive_root}.tar.gz" > "${archive_root}.tar.gz.sha256"
+              sha256sum "${archive_root}.tar.gz" "${GH_EXT_ASSET}" > "${archive_root}.sha256"
             fi
           )
           ls -la release-artifacts
@@ -304,6 +311,9 @@ jobs:
           gh release create "${RELEASE_TAG}" \
             --repo "${{ github.repository }}" \
             release-artifacts/*.tar.gz \
+            release-artifacts/gh-wait-linux-amd64 \
+            release-artifacts/gh-wait-darwin-arm64 \
+            release-artifacts/gh-wait-darwin-amd64 \
             release-artifacts/SHA256SUMS.txt \
             --title "gh-wait ${RELEASE_TAG}" \
             --generate-notes

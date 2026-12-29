@@ -3,7 +3,7 @@ title: gh-wait
 summary: Event-driven, commit-pinned waiter for GitHub pull request checks and reviews, plus an offline Parley-vous history and task DAG viewer.
 type: reference
 created: 2026-12-15T08:52:00Z
-updated: 2026-12-28T21:15:00-08:00
+updated: 2026-12-28T21:45:00-08:00
 visibility: public
 authors:
   - James Ross
@@ -45,23 +45,35 @@ Verify `gh auth status` and `gh event listen --help` before running live waits.
 
 ## Quick start
 
-Choose one of the three installation and smoke-test paths below depending on your environment.
+Choose one of the four installation and smoke-test paths below depending on your environment.
 
-### Option 1: Standalone native binaries (`install.sh` or GitHub Releases, macOS and Linux)
+### Option 1: GitHub CLI extension (`gh wait`, no Rust required)
+
+Install the prebuilt `gh-wait` binary directly through GitHub CLI extensions with the runnable command in Listing 1.
+
+```sh
+gh extension install flyingrobots/gh-wait
+```
+
+_Listing 1. Runnable GitHub CLI extension installation. Once installed, invoke `gh wait checks ...` or `gh wait review ...`, and update with `gh extension upgrade gh-wait`._
+
+`gh extension install` downloads the prebuilt `gh-wait-<os>-<arch>` binary from GitHub Releases without requiring Rust or Cargo.
+
+### Option 2: Standalone native binaries (`install.sh` or GitHub Releases, macOS and Linux)
 
 Follow [install, upgrade and uninstall](docs/topics/install/README.md) to compile standalone Rust `gh-wait` and `gh-wait-view` binaries with Cargo and install the companion agent skill, or download a prebuilt archive from GitHub Releases.
 
-### Option 2: Cargo (`crates.io`)
+### Option 3: Cargo (`crates.io`)
 
-Install both standalone native binaries directly from `crates.io` with the runnable command in Listing 1.
+Install both standalone native binaries directly from `crates.io` with the runnable command in Listing 2.
 
 ```sh
 cargo install gh-wait gh-wait-view
 ```
 
-_Listing 1. Runnable Cargo installation of the native `gh-wait` and `gh-wait-view` binaries. Confirm installation with `gh-wait --version`._
+_Listing 2. Runnable Cargo installation of the native `gh-wait` and `gh-wait-view` binaries. Confirm installation with `gh-wait --version`._
 
-Wait for CI checks on a pinned commit using the illustrative command in Listing 2.
+Wait for CI checks on a pinned commit using the illustrative command in Listing 3.
 
 ```sh
 HEAD_SHA="${HEAD_SHA:?set HEAD_SHA to a 40-hex commit SHA}"
@@ -71,9 +83,9 @@ gh-wait checks https://github.com/example/widgets/pull/123 \
   --expect "CI gate"
 ```
 
-_Listing 2. Illustrative commit-pinned check wait. Replace the pull request URL and check name with your repository's values._
+_Listing 3. Illustrative commit-pinned check wait. Replace the pull request URL and check name with your repository's values._
 
-Wait for a specific reviewer on a pinned commit using the illustrative command in Listing 3.
+Wait for a specific reviewer on a pinned commit using the illustrative command in Listing 4.
 
 ```sh
 HEAD_SHA="${HEAD_SHA:?set HEAD_SHA to a 40-hex commit SHA}"
@@ -83,13 +95,13 @@ gh-wait review https://github.com/example/widgets/pull/123 \
   --by "coderabbitai[bot]"
 ```
 
-_Listing 3. Illustrative commit-pinned review wait. `--by` matches the exact reviewer login returned by GitHub._
+_Listing 4. Illustrative commit-pinned review wait. `--by` matches the exact reviewer login returned by GitHub._
 
 Both commands exit `0` when the pinned commit passes or receives a review and emit a durable receipt under `.parley-vous/receipts/`.
 
-### Option 3: Local checkout (offline fixture smoke test)
+### Option 4: Local checkout (offline fixture smoke test)
 
-Clone the repository and build the native Rust binaries with the runnable commands in Listing 4.
+Clone the repository and build the native Rust binaries with the runnable commands in Listing 5.
 
 ```sh
 git clone --depth=1 https://github.com/flyingrobots/gh-wait.git
@@ -97,9 +109,9 @@ cd gh-wait
 cargo build --locked --bin gh-wait --bin gh-wait-view
 ```
 
-_Listing 4. Runnable repository clone and native Rust build. `--locked` preserves exact pinned crate versions._
+_Listing 5. Runnable repository clone and native Rust build. `--locked` preserves exact pinned crate versions._
 
-Run the bundled fake-`gh` fixture in a temporary directory without a GitHub account using the runnable snippet in Listing 5.
+Run the bundled fake-`gh` fixture in a temporary directory without a GitHub account using the runnable snippet in Listing 6.
 
 ```sh
 root=$PWD
@@ -113,16 +125,16 @@ demo=$(mktemp -d)
 )
 ```
 
-_Listing 5. Runnable offline fixture smoke test. The script writes a Parley-vous history segment into `$demo/history` without contacting GitHub._
+_Listing 6. Runnable offline fixture smoke test. The script writes a Parley-vous history segment into `$demo/history` without contacting GitHub._
 
-Inspect the recorded history alongside the sample task DAG in the offline TUI viewer using the runnable command in Listing 6.
+Inspect the recorded history alongside the sample task DAG in the offline TUI viewer using the runnable command in Listing 7.
 
 ```sh
 "$root/target/debug/gh-wait-view" --history "${demo:?run the fixture first}/history" \
   --dag docs/examples/tasks.json --focus 'example/widgets#1'
 ```
 
-_Listing 6. Runnable offline TUI viewer invocation against the smoke-test history. Press `q` to quit the viewer._
+_Listing 7. Runnable offline TUI viewer invocation against the smoke-test history. Press `q` to quit the viewer._
 
 This offline path verifies end-to-end history recording and TUI rendering before running against live GitHub pull requests.
 

@@ -179,10 +179,13 @@ describe("unified CI and crates.io + GitHub Releases readiness (#22, #56)", () =
     expect(workflow).not.toContain("publish-jsr:");
     expect(workflow).not.toContain("Dockerfile.npm");
 
-    // Cross-platform release binary matrix
+    // Cross-platform release binary matrix + gh CLI extension assets
     expect(workflow).toContain("x86_64-unknown-linux-gnu");
     expect(workflow).toContain("aarch64-apple-darwin");
     expect(workflow).toContain("x86_64-apple-darwin");
+    expect(workflow).toContain("gh-wait-linux-amd64");
+    expect(workflow).toContain("gh-wait-darwin-arm64");
+    expect(workflow).toContain("gh-wait-darwin-amd64");
     expect(workflow).toContain("macos-15");
     expect(workflow).not.toContain("macos-14");
     expect(workflow).toContain("--remap-path-prefix=");

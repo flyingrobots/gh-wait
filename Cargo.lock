@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "gh-wait"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gh-wait-adapters",
  "gh-wait-domain",
@@ -400,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "gh-wait-adapters"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "getrandom",
  "gh-wait-domain",
@@ -416,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "gh-wait-domain"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gh-wait-schema",
  "serde",
@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "gh-wait-schema"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "jsonschema",
  "serde",
@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "gh-wait-view"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "crossterm",
  "gh-wait-adapters",

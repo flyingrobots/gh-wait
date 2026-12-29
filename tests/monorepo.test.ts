@@ -134,6 +134,7 @@ describe("Cargo workspace lock-step versioning", () => {
     ]) {
       const dir = copyWorkspaceManifests();
       try {
+        setLockstep(dir, "0.2.0");
         const sdlPath = join(dir, CLI_SDL);
         writeFileSync(
           sdlPath,

@@ -9,16 +9,16 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
 repository = "https://github.com/flyingrobots/gh-wait"
 
 [workspace.dependencies]
-gh-wait-schema = { version = "0.2.0", path = "crates/gh-wait-schema" }
-gh-wait-domain = { version = "0.2.0", path = "crates/gh-wait-domain" }
-gh-wait-adapters = { version = "0.2.0", path = "crates/gh-wait-adapters" }
+gh-wait-schema = { version = "0.2.1", path = "crates/gh-wait-schema" }
+gh-wait-domain = { version = "0.2.1", path = "crates/gh-wait-domain" }
+gh-wait-adapters = { version = "0.2.1", path = "crates/gh-wait-adapters" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

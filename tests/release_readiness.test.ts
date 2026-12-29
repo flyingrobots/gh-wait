@@ -13,7 +13,6 @@ import { dirname, join, resolve } from "node:path";
 import {
   CARGO_LOCK,
   CARGO_MANIFEST,
-  checkLockstep,
   checkTagMatch,
   CLI_SDL,
   setLockstep,
@@ -51,99 +50,7 @@ function copyReleaseManifests(): string {
   return dir;
 }
 
-interface CrateEntry {
-  name: string;
-  version: string;
-}
-
-interface PublishResult {
-  ok: boolean;
-  published: CrateEntry[];
-  failed?: {
-    entry: CrateEntry;
-    code: "INJECTED_FAILURE" | "EPUBLISHCONFLICT";
-    reason: string;
-  };
-}
-
-interface OrphanAdvisory {
-  crate: string;
-  orphanedVersion: string;
-  successorVersion: string;
-  recommendedCommand: string;
-  executed: false;
-}
-
-/**
- * Pure in-memory immutable crates.io cohort simulator. Never contacts a real
- * registry, never creates git tags, and never runs publish or yank commands.
- */
-class OfflineImmutableCratesModel {
-  readonly published = new Map<string, CrateEntry>();
-  readonly auditLog: string[] = [];
-  readonly networkContactCount = 0;
-
-  private key(name: string, version: string): string {
-    return `crates.io:${name}@${version}`;
-  }
-
-  publishOrdered(
-    entries: readonly CrateEntry[],
-    failOn?: { name: string; version: string },
-  ): PublishResult {
-    const newlyPublished: CrateEntry[] = [];
-    for (const entry of entries) {
-      const k = this.key(entry.name, entry.version);
-      if (this.published.has(k)) {
-        const reason = `crates.io already contains immutable release ${entry.name}@${entry.version}`;
-        this.auditLog.push(`conflict:${k}`);
-        return {
-          ok: false,
-          published: newlyPublished,
-          failed: { entry, code: "EPUBLISHCONFLICT", reason },
-        };
-      }
-      if (
-        failOn &&
-        failOn.name === entry.name &&
-        failOn.version === entry.version
-      ) {
-        const reason = `simulated registry failure while publishing ${entry.name}@${entry.version} to crates.io`;
-        this.auditLog.push(`failed:${k}`);
-        return {
-          ok: false,
-          published: newlyPublished,
-          failed: { entry, code: "INJECTED_FAILURE", reason },
-        };
-      }
-      this.published.set(k, entry);
-      newlyPublished.push(entry);
-      this.auditLog.push(`published:${k}`);
-    }
-    return { ok: true, published: newlyPublished };
-  }
-
-  buildOrphanAdvisories(
-    orphaned: readonly CrateEntry[],
-    successorVersion: string,
-  ): OrphanAdvisory[] {
-    return orphaned.map((entry) => {
-      const recommendedCommand = `cargo yank --version ${entry.version} ${entry.name}`;
-      this.auditLog.push(
-        `advisory-recorded:crates.io:${entry.name}@${entry.version}->${successorVersion}`,
-      );
-      return {
-        crate: entry.name,
-        orphanedVersion: entry.version,
-        successorVersion,
-        recommendedCommand,
-        executed: false,
-      };
-    });
-  }
-}
-
-describe("unified CI and crates.io + GitHub Releases readiness (#22, #56)", () => {
+describe("unified CI and GitHub Releases + gh extension readiness (#22, #56)", () => {
   test("CI workflow runs Rust, dev tooling checks, Wesley generate:check, and ShellCheck without npm/JSR publishing", () => {
     const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
     expect(ci).toContain("bun run versions:check");
@@ -163,20 +70,19 @@ describe("unified CI and crates.io + GitHub Releases readiness (#22, #56)", () =
     expect(ci).toContain("cargo package --workspace --locked");
   });
 
-  test("publish workflow defaults dry_run to true, builds macOS/Linux binaries on macos-15, and publishes crates.io via OIDC in dependency order", () => {
+  test("publish workflow defaults dry_run to true, builds macOS/Linux binaries on macos-15 with gh extension assets, and publishes via GitHub Releases with zero external registry secrets", () => {
     const workflow = readFileSync(
       join(ROOT, ".github/workflows/publish.yml"),
       "utf8",
     );
 
-    // Gate defaults and crates.io OIDC authentication
-    expect(workflow).toContain("id-token: write");
     expect(workflow).toContain("default: true");
     expect(workflow).toContain("bun run versions:check");
     expect(workflow).toContain("scripts/versions.ts --check-tag");
-    expect(workflow).toContain("rust-lang/crates-io-auth-action@");
+    expect(workflow).not.toContain("publish-crates:");
     expect(workflow).not.toContain("publish-npm:");
     expect(workflow).not.toContain("publish-jsr:");
+    expect(workflow).not.toContain("secrets.");
     expect(workflow).not.toContain("Dockerfile.npm");
 
     // Cross-platform release binary matrix + gh CLI extension assets
@@ -190,25 +96,13 @@ describe("unified CI and crates.io + GitHub Releases readiness (#22, #56)", () =
     expect(workflow).not.toContain("macos-14");
     expect(workflow).toContain("--remap-path-prefix=");
 
-    // crates.io publish order
-    expect(workflow).toContain("cargo package --workspace --locked");
-    expect(workflow).toContain("cargo publish --dry-run --workspace --locked");
-    const cratesMatch = workflow.match(/for crate in([\s\S]*?); do/);
-    expect(cratesMatch).not.toBeNull();
-    const cratesList = (cratesMatch?.[1] ?? "")
-      .replace(/\\/g, " ")
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean);
-    expect(cratesList).toEqual([...CRATES_ORDER]);
-
     // GitHub Release creation must pass explicit repo context (job has no git checkout).
     const releaseSection = workflow.slice(workflow.indexOf("publish-release:"));
     expect(releaseSection).toContain("GH_REPO: ${{ github.repository }}");
     expect(releaseSection).toContain('--repo "${{ github.repository }}"');
   });
 
-  test("publish workflow keeps branch dispatches credentialless/dry-run-only and restricts live publishers to release tags with environment approval", () => {
+  test("publish workflow keeps branch dispatches credentialless/dry-run-only and restricts live release publication to v* tags with environment approval", () => {
     const workflow = readFileSync(
       join(ROOT, ".github/workflows/publish.yml"),
       "utf8",
@@ -223,10 +117,9 @@ describe("unified CI and crates.io + GitHub Releases readiness (#22, #56)", () =
       return next === -1 ? rest : rest.slice(0, next);
     };
 
-    // Top-level permissions must not grant OIDC or write access to dry-run jobs.
+    // Top-level permissions must not grant write access to dry-run jobs.
     const preamble = workflow.slice(0, workflow.indexOf("\njobs:\n"));
     expect(preamble).toContain("contents: read");
-    expect(preamble).not.toContain("id-token: write");
     expect(preamble).not.toContain("contents: write");
 
     // verify-version must fail fast when workflow_dispatch requests dry_run=false off a release tag.
@@ -235,29 +128,23 @@ describe("unified CI and crates.io + GitHub Releases readiness (#22, #56)", () =
       'if [[ "${RELEASE_REF}" != refs/tags/v* ]]',
     );
 
-    // Dry-run jobs must run without credentials, OIDC tokens, or write scopes.
-    for (const jobName of ["verify-crates", "verify-release"]) {
-      const block = jobBlock(jobName);
-      expect(block).toContain("needs.verify-version.outputs.dry_run == 'true'");
-      expect(block).not.toContain("secrets.");
-      expect(block).not.toContain("id-token: write");
-      expect(block).not.toContain("contents: write");
-    }
+    // Dry-run verification job must stay read-only and secretless.
+    const verifyRelease = jobBlock("verify-release");
+    expect(verifyRelease).toContain(
+      "needs.verify-version.outputs.dry_run == 'true'",
+    );
+    expect(verifyRelease).not.toContain("secrets.");
+    expect(verifyRelease).not.toContain("contents: write");
 
-    // Live publishers must require a v* release tag and environment approval.
-    for (const jobName of ["publish-crates", "publish-release"]) {
-      const block = jobBlock(jobName);
-      expect(block).toContain(
-        "needs.verify-version.outputs.dry_run == 'false'",
-      );
-      expect(block).toContain("github.ref_type == 'tag'");
-      expect(block).toContain("startsWith(github.ref, 'refs/tags/v')");
-      expect(block).toContain("environment: release");
-    }
-
-    const publishCrates = jobBlock("publish-crates");
-    expect(publishCrates).toContain("id-token: write");
-    expect(publishCrates).toContain("rust-lang/crates-io-auth-action@");
+    // Live GitHub Release job must require a v* release tag and environment approval.
+    const publishRelease = jobBlock("publish-release");
+    expect(publishRelease).toContain(
+      "needs.verify-version.outputs.dry_run == 'false'",
+    );
+    expect(publishRelease).toContain("github.ref_type == 'tag'");
+    expect(publishRelease).toContain("startsWith(github.ref, 'refs/tags/v')");
+    expect(publishRelease).toContain("environment: release");
+    expect(publishRelease).toContain("contents: write");
   });
 
   test("native Rust binaries and Parley tool spec derive release version from Cargo package metadata rather than generated CLI constants", () => {
@@ -340,81 +227,6 @@ describe("unified CI and crates.io + GitHub Releases readiness (#22, #56)", () =
         { cwd: ROOT, encoding: "utf8" },
       );
       expect(badRes.status).toBe(1);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("models partial crates.io publish failure, same-version collision, lock-step forward recovery, and offline yank advisory (#56)", () => {
-    const dir = copyReleaseManifests();
-    try {
-      const model = new OfflineImmutableCratesModel();
-      const v0 = "0.2.0";
-      const cohortV0: CrateEntry[] = CRATES_ORDER.map((name) => ({
-        name,
-        version: v0,
-      }));
-
-      // 1. Model a failure right after gh-wait-schema succeeds.
-      const firstAttempt = model.publishOrdered(cohortV0, {
-        name: "gh-wait-domain",
-        version: v0,
-      });
-      expect(firstAttempt.ok).toBe(false);
-      expect(firstAttempt.published).toEqual([
-        { name: "gh-wait-schema", version: "0.2.0" },
-      ]);
-      expect(firstAttempt.failed?.code).toBe("INJECTED_FAILURE");
-      expect(firstAttempt.failed?.entry.name).toBe("gh-wait-domain");
-      expect(model.published.has("crates.io:gh-wait@0.2.0")).toBe(false);
-
-      // 2. Show why a same-version retry immediately encounters an existing crate version.
-      const sameVersionRetry = model.publishOrdered(cohortV0);
-      expect(sameVersionRetry.ok).toBe(false);
-      expect(sameVersionRetry.published).toEqual([]);
-      expect(sameVersionRetry.failed?.code).toBe("EPUBLISHCONFLICT");
-      expect(sameVersionRetry.failed?.entry).toEqual({
-        name: "gh-wait-schema",
-        version: "0.2.0",
-      });
-
-      // 3. Exercise documented forward recovery with a fresh lock-step version (0.2.1).
-      const successor = "0.2.1";
-      const updatedFiles = setLockstep(dir, successor);
-      expect(updatedFiles).toContain(CARGO_MANIFEST);
-      expect(updatedFiles).toContain(CARGO_LOCK);
-      expect(updatedFiles).toContain(CLI_SDL);
-      expect(checkLockstep(dir)).toEqual([]);
-      expect(checkTagMatch(dir, "v0.2.0").length).toBeGreaterThan(0);
-      expect(checkTagMatch(dir, `v${successor}`)).toEqual([]);
-
-      const successorCohort: CrateEntry[] = CRATES_ORDER.map((name) => ({
-        name,
-        version: successor,
-      }));
-      const forwardResult = model.publishOrdered(successorCohort);
-      expect(forwardResult.ok).toBe(true);
-      expect(forwardResult.failed).toBeUndefined();
-      expect(forwardResult.published).toEqual(successorCohort);
-
-      // 4. Record the orphan yank advisory offline without mutating any registry.
-      const advisories = model.buildOrphanAdvisories(
-        firstAttempt.published,
-        successor,
-      );
-      expect(advisories).toEqual([
-        {
-          crate: "gh-wait-schema",
-          orphanedVersion: "0.2.0",
-          successorVersion: "0.2.1",
-          recommendedCommand: "cargo yank --version 0.2.0 gh-wait-schema",
-          executed: false,
-        },
-      ]);
-      expect(model.networkContactCount).toBe(0);
-      expect(model.auditLog).toContain(
-        "advisory-recorded:crates.io:gh-wait-schema@0.2.0->0.2.1",
-      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

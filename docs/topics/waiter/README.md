@@ -3,7 +3,11 @@ title: gh-wait command reference
 summary: Choose a pinned wait and interpret its last observation and exit status.
 type: reference
 created: 2026-12-15T08:52:00Z
+updated: 2026-12-28T22:00:00-08:00
 visibility: public
+authors:
+  - James Ross
+  - Antigravity
 ---
 
 # gh-wait command reference
@@ -12,7 +16,7 @@ Use [checks](#checks) for the check set and [review](#review) for a submission f
 
 ## Checks
 
-[Install the tools](../../../README.md#install-the-tools) and authenticate GitHub CLI with read access. Verify that `gh event listen --help` works. Set `PR_URL` to the canonical pull request URL and `HEAD_SHA` to the full revision you intend to observe. Listing 1 uses your values.
+[Install `gh-wait`](../../../README.md#install) and authenticate GitHub CLI with read access. Verify that `gh event listen --help` works. Set `PR_URL` to the canonical pull request URL and `HEAD_SHA` to the full revision you intend to observe. Listing 1 uses your values.
 
 ```sh
 gh-wait checks "${PR_URL:?set the GitHub pull request URL}" \
@@ -59,36 +63,49 @@ A review in state `APPROVED`, `COMMENTED` or `CHANGES_REQUESTED` on that commit 
 
 ## Run
 
-Wait locally for a GitHub Actions workflow run to complete without burning agent turns on timers or manual polls:
+Wait locally for a GitHub Actions workflow run to complete without burning agent turns on timers or manual polls using the illustrative command in Listing 4.
 
 ```sh
-gh-wait run "https://github.com/OWNER/REPO/actions/runs/RUN_ID" \
+RUN_URL="${RUN_URL:?set RUN_URL to https://github.com/example/widgets/actions/runs/123456}"
+
+gh-wait run "$RUN_URL" \
   --timeout 1800 --interval 30 --human
 ```
+
+_Listing 4. Illustrative GitHub Actions workflow run wait. Polling stays inside `gh-wait` at `--interval` seconds until the run finishes or the deadline expires._
 
 Exits `0` on `success`, `1` on `failure` / `cancelled` / `skipped` / `neutral`, `2` on GitHub read failure, `8` on timeout, and `130` on interrupt.
 
 ## Commit
 
-Wait locally for all check-runs on a commit SHA to complete:
+Wait locally for all check-runs on a commit SHA to complete using the illustrative command in Listing 5.
 
 ```sh
-gh-wait commit OWNER/REPO --sha "${COMMIT_SHA:?set the full commit SHA}" \
+COMMIT_SHA="${COMMIT_SHA:?set COMMIT_SHA to the full 40-hex commit SHA}"
+
+gh-wait commit example/widgets --sha "$COMMIT_SHA" \
   --timeout 1800 --interval 30 --human
 ```
 
-Accepts `OWNER/REPO` or `https://github.com/OWNER/REPO` with a required 40-hex `--sha`. Exits `0` when all checks complete with at least one `success` and the rest `success` / `skipped` / `neutral`, `1` on any other conclusion or `no_success`, `2` on GitHub read failure, `8` on timeout, and `130` on interrupt.
+_Listing 5. Illustrative commit check-run rollup wait. Replace `example/widgets` with your `owner/repo` slug or repository URL._
+
+Accepts `owner/repo` or `https://github.com/owner/repo` with a required 40-hex `--sha`. Exits `0` when all checks complete with at least one `success` and the rest `success` / `skipped` / `neutral`, `1` on any other conclusion or `no_success`, `2` on GitHub read failure, `8` on timeout, and `130` on interrupt.
 
 ## Tag
 
-Wait locally for a GitHub tag reference to appear:
+Wait locally for a GitHub tag reference to appear using the illustrative command in Listing 6.
 
 ```sh
-gh-wait tag OWNER/REPO TAG \
+TAG_NAME="${TAG_NAME:?set TAG_NAME to the expected git tag, e.g. v0.2.0}"
+
+gh-wait tag example/widgets "$TAG_NAME" \
   --timeout 1800 --interval 30 --human
 ```
 
+_Listing 6. Illustrative GitHub tag appearance wait. Replace `example/widgets` with your repository slug._
+
 Exits `0` when the tag appears, `2` on non-404 GitHub read failure, `8` on timeout, and `130` on interrupt.
+
 ## Arguments
 
 Place the URL immediately after the command. Use `https://github.com/OWNER/REPO/pull/NUMBER` with a positive decimal number through 2147483647 and no trailing slash. Table 1 lists the options.
@@ -115,15 +132,16 @@ If the read fails or work remains pending, the waiter reconnects and reads again
 
 ## Result records
 
-For automation, omit `--human` and read the [snapshot schema](../../../schemas/wait.json). Table 2 describes `gh-wait.snapshot` version `1.0.0`. Other Parley-vous records include startup, error and end events.
+For automation, omit `--human` and read the [snapshot schema](../../../crates/gh-wait-schema/schemas/gh-wait.snapshot.schema.json). Table 2 describes `gh-wait.snapshot` version `1.1.0`. Other Parley-vous records include startup, error and end events.
 
 | Fields | Interpretation |
 | --- | --- |
-| `event`, `_schema` | Select `result` records with the expected schema ID and version. |
+| `event`, `_schema` | Select `result` records with `id: "gh-wait.snapshot"` and `version: "1.1.0"`. |
 | `run`, `seq`, `t` | Run identifier, sequence number and record time in Unix milliseconds. |
 | `pr`, `head`, `actual` | Requested URL and commit. The optional actual head identifies the observed revision. |
 | `trigger`, `outcome` | `attach` or `event` can report `waiting`. Read `stop` for the terminal result. |
 | `count`, `pending` | Number of observed checks or reviews, and number of pending checks, including expected checks that have not reported. Review counts include other accounts and revisions. |
+| `waiting_for`, `eta` | Optional pending-item breakdown and median/p90 ETA summary computed from recent successful GitHub Actions durations. |
 
 _Table 2. Match the run and revision before using the terminal result. A review count alone cannot identify the requested review._
 

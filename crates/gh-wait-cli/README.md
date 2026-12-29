@@ -3,7 +3,7 @@ title: gh-wait crate
 summary: Usage and installation reference for the standalone native Rust gh-wait CLI binary.
 type: reference
 created: 2026-12-28T04:00:00-08:00
-updated: 2026-12-28T06:00:00-08:00
+updated: 2026-12-28T22:00:00-08:00
 visibility: public
 authors:
   - James Ross
@@ -16,13 +16,15 @@ authors:
 
 ## Install
 
-Install the standalone native binary from `crates.io` with the runnable command in Listing 1. Live runs require the GitHub CLI (`gh`) authenticated with read access; pull request waiters also require `gh event listen`.
+Install the prebuilt binary via GitHub CLI extensions (`gh wait ...`, no Rust required) or build directly from Git with Cargo using the runnable commands in Listing 1. Live runs require the GitHub CLI (`gh`) authenticated with read access; pull request waiters also require `gh event listen`.
 
 ```sh
-cargo install gh-wait
+gh extension install flyingrobots/gh-wait
+# Or build from source with Cargo:
+cargo install --git https://github.com/flyingrobots/gh-wait.git --locked gh-wait
 ```
 
-_Listing 1. Runnable Cargo installation of the `gh-wait` binary. No Node.js or Bun runtime is required._
+_Listing 1. Runnable GitHub CLI extension and Cargo-from-Git installation of `gh-wait`. No Node.js or Bun runtime is required._
 
 Verify installation with `gh-wait --version` and `gh auth status` before running live waits.
 

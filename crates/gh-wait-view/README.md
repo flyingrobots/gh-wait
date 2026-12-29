@@ -3,7 +3,7 @@ title: gh-wait-view crate
 summary: Usage and installation reference for the standalone native Rust gh-wait-view offline terminal UI viewer.
 type: reference
 created: 2026-12-28T04:00:00-08:00
-updated: 2026-12-28T06:00:00-08:00
+updated: 2026-12-28T22:00:00-08:00
 visibility: public
 authors:
   - James Ross
@@ -16,13 +16,13 @@ authors:
 
 ## Install
 
-Install the standalone native binary from `crates.io` using the runnable command in Listing 1.
+Install the standalone native binary from Git with Cargo using the runnable command in Listing 1, or run `./install.sh` from a checkout (see the [installation guide](../../docs/topics/install/README.md)).
 
 ```sh
-cargo install gh-wait-view
+cargo install --git https://github.com/flyingrobots/gh-wait.git --locked gh-wait-view
 ```
 
-_Listing 1. Runnable Cargo installation of `gh-wait-view`. Neither GitHub authentication nor Node.js is required._
+_Listing 1. Runnable Cargo installation of `gh-wait-view` directly from Git. Neither GitHub authentication nor Node.js is required._
 
 Confirm installation with `gh-wait-view --version`.
 

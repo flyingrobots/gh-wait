@@ -2,9 +2,9 @@ name: Publish
 
 # Releases are driven strictly by explicit version tags (`vX.Y.Z`) or manual
 # workflow_dispatch runs. Manual runs default to `dry_run: true` and are
-# credentialless (they never mint OIDC tokens, read secrets, or publish).
-# Live publication runs only on `refs/tags/v*` with `dry_run: false` and
-# requires approval on the `release` GitHub Environment.
+# credentialless (they never write releases or require external registry
+# secrets). Live GitHub Releases run only on `refs/tags/v*` with
+# `dry_run: false` and require approval on the `release` GitHub Environment.
 on:
   push:
     tags:
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Verify crates.io packaging and build release binaries without publishing"
+        description: "Build release binaries and verify SHA-256 checksums without creating a GitHub Release"
         required: false
         type: boolean
         default: true
@@ -161,37 +161,9 @@ jobs:
           path: release-artifacts/*
           if-no-files-found: error
 
-  verify-crates:
-    name: Dry-run Rust crate packaging and publish check
-    needs: [verify-version, build-binaries]
-    if: needs.verify-version.outputs.dry_run == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    steps:
-      - name: Check out gh-wait
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install pinned Rust toolchain
-        run: |
-          rustup toolchain install
-          rustc --version
-          cargo --version
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Verify workspace packaging and dry-run publish
-        run: |
-          cargo package --workspace --locked
-          cargo publish --dry-run --workspace --locked
-
   verify-release:
     name: Verify GitHub Release archive checksums (dry-run)
-    needs: [verify-version, build-binaries, verify-crates]
+    needs: [verify-version, build-binaries]
     if: needs.verify-version.outputs.dry_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -214,73 +186,9 @@ jobs:
           echo "dry-run: verified release archives and SHA256SUMS.txt"
           cat release-artifacts/SHA256SUMS.txt
 
-  publish-crates:
-    name: Publish Rust crates to crates.io
-    needs: [verify-version, build-binaries]
-    if: >-
-      needs.verify-version.outputs.dry_run == 'false' &&
-      github.ref_type == 'tag' &&
-      startsWith(github.ref, 'refs/tags/v')
-    environment: release
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Check out gh-wait
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install pinned Rust toolchain
-        run: |
-          rustup toolchain install
-          rustc --version
-          cargo --version
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Verify workspace packaging
-        run: cargo package --workspace --locked
-
-      - name: Determine crates.io authentication mode
-        id: auth-mode
-        env:
-          BOOTSTRAP_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          if [[ -n "${BOOTSTRAP_TOKEN}" ]]; then
-            echo "use_oidc=false" >> "${GITHUB_OUTPUT}"
-          else
-            echo "use_oidc=true" >> "${GITHUB_OUTPUT}"
-          fi
-
-      - name: Authenticate with crates.io via OIDC Trusted Publishing
-        id: crates-io-auth
-        if: steps.auth-mode.outputs.use_oidc == 'true'
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-
-      - name: Publish crates in lock-step dependency order
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.crates-io-auth.outputs.token }}
-        run: |
-          if [[ -z "${CARGO_REGISTRY_TOKEN}" ]]; then
-            echo "error: no crates.io token available from OIDC Trusted Publishing or CARGO_REGISTRY_TOKEN bootstrap secret" >&2
-            exit 1
-          fi
-          for crate in \
-            gh-wait-schema \
-            gh-wait-domain \
-            gh-wait-adapters \
-            gh-wait \
-            gh-wait-view; do
-            cargo publish --locked -p "${crate}"
-          done
-
   publish-release:
     name: Publish GitHub Release binaries
-    needs: [verify-version, build-binaries, publish-crates]
+    needs: [verify-version, build-binaries]
     if: >-
       needs.verify-version.outputs.dry_run == 'false' &&
       github.ref_type == 'tag' &&

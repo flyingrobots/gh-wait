@@ -3,7 +3,7 @@ title: Release and distribution contract
 summary: Distribution channels, lock-step Cargo workspace versioning, GitHub Release binaries, gh CLI extension assets, hermetic Wesley regeneration, and forward-release recovery.
 type: reference
 created: 2026-12-28T21:15:00-08:00
-updated: 2026-12-28T22:00:00-08:00
+updated: 2026-12-28T22:50:00-08:00
 visibility: public
 authors:
   - James Ross
@@ -20,7 +20,7 @@ Table 1 records the lock-step version invariants enforced before any release art
 
 | Invariant | Enforcement mechanism |
 | --- | --- |
-| Lock-step workspace version (`0.2.0`) | Verified across `Cargo.toml` (`[workspace.package]` and `[workspace.dependencies]`), `Cargo.lock`, `spec/gh-wait-cli.graphql` (`@cliTool.version`), and the private dev `package.json` by `bun run versions:check`. |
+| Lock-step workspace version (`0.2.1`) | Verified across `Cargo.toml` (`[workspace.package]` and `[workspace.dependencies]`), `Cargo.lock`, `spec/gh-wait-cli.graphql` (`@cliTool.version`), and the private dev `package.json` by `bun run versions:check`. |
 | Tag verification gate | `.github/workflows/publish.yml` runs `bun run versions:check` and `bun run scripts/versions.ts --check-tag "${RELEASE_TAG}"` inside `verify-version` before any build or publish job starts, failing fast with zero side effects on any mismatch. |
 | Hermetic Wesley schema parity | `.github/workflows/ci.yml` (`Verify generated schemas`) executes `bun run generate:check` inside Docker (`--network=none`) to prove `crates/gh-wait-schema/schemas/gh-wait.snapshot.schema.json`, `crates/gh-wait-schema/src/generated/**`, and `crates/gh-wait-schema/schemas/manifest.json` match the GraphQL SDLs byte-for-byte. |
 

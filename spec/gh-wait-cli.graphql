@@ -7,7 +7,7 @@
 schema
   @cliTool(
     name: "gh-wait"
-    version: "0.2.0"
+    version: "0.2.1"
     intent: "Wait for GitHub pull request checks or reviews, or view saved wait history"
   ) {
   query: Query

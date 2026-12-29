@@ -1,8 +1,9 @@
 ---
 title: Release and distribution contract
-summary: Distribution channels, lock-step Cargo workspace versioning, crates.io OIDC Trusted Publishing, GitHub Release binaries, hermetic Wesley regeneration, and partial-release recovery.
+summary: Distribution channels, lock-step Cargo workspace versioning, GitHub Release binaries, gh CLI extension assets, hermetic Wesley regeneration, and forward-release recovery.
 type: reference
 created: 2026-12-28T21:15:00-08:00
+updated: 2026-12-28T22:00:00-08:00
 visibility: public
 authors:
   - James Ross
@@ -11,7 +12,7 @@ authors:
 
 # Release and distribution contract
 
-`gh-wait` and `gh-wait-view` are distributed exclusively as native Rust crates on `crates.io`, prebuilt platform archives on GitHub Releases, and standalone source installs via `install.sh`. No crates or release archives are published automatically on `main`; live publication runs only on an explicit `refs/tags/v*` release tag gated by the `release` GitHub Environment, while manual `workflow_dispatch` runs default to credentialless dry-runs (`dry_run: true`).
+`gh-wait` and `gh-wait-view` are distributed as prebuilt GitHub Release binaries (including `gh extension install flyingrobots/gh-wait` executable assets), standalone source installs via `install.sh`, and `cargo install --git`. No releases or tags are published automatically on `main`; live GitHub Releases run only on an explicit `refs/tags/v*` tag gated by the `release` GitHub Environment using only the built-in `GITHUB_TOKEN`, while manual `workflow_dispatch` runs default to read-only dry-runs (`dry_run: true`).
 
 ## Release identity and lock-step contract
 
@@ -23,39 +24,30 @@ Table 1 records the lock-step version invariants enforced before any release art
 | Tag verification gate | `.github/workflows/publish.yml` runs `bun run versions:check` and `bun run scripts/versions.ts --check-tag "${RELEASE_TAG}"` inside `verify-version` before any build or publish job starts, failing fast with zero side effects on any mismatch. |
 | Hermetic Wesley schema parity | `.github/workflows/ci.yml` (`Verify generated schemas`) executes `bun run generate:check` inside Docker (`--network=none`) to prove `crates/gh-wait-schema/schemas/gh-wait.snapshot.schema.json`, `crates/gh-wait-schema/src/generated/**`, and `crates/gh-wait-schema/schemas/manifest.json` match the GraphQL SDLs byte-for-byte. |
 
-_Table 1. Lock-step release identity and schema-parity gates enforced prior to publication. Drift in any workspace manifest or generated file stops CI before touching any release channel._
+_Table 1. Lock-step release identity and schema-parity gates enforced prior to publication. Drift in any workspace manifest or generated file stops CI before touching GitHub Releases._
 
-All release channels consume the exact same validated version tag.
+Every release archive and extension binary embeds the exact validated version tag.
 
-## Ordered release cohorts and crates.io OIDC
+## Release stages and artifacts
 
-Publish crates in strict dependency order so each downstream crate resolves its freshly published upstream workspace dependency, as detailed in Table 2.
+`.github/workflows/publish.yml` builds and verifies all target binaries before creating a GitHub Release, as detailed in Table 2.
 
-| Stage | Target channel | Ordered artifacts or targets | Publication condition |
+| Stage | Job | Artifacts or targets | Execution condition |
 | --- | --- | --- | --- |
-| 1 | GitHub Release binaries (`build-binaries`) | `x86_64-unknown-linux-gnu` (`ubuntu-latest`), `aarch64-apple-darwin` (`macos-15`), `x86_64-apple-darwin` (`macos-15`) built with `cargo build --release --locked`, `--remap-path-prefix`, symbol stripping, `*.tar.gz` archives, raw `gh` CLI extension binaries (`gh-wait-linux-amd64`, `gh-wait-darwin-arm64`, `gh-wait-darwin-amd64`), and `SHA256SUMS.txt` | Always built in dry-run and live tag runs. |
-| 2 | `crates.io` (`verify-crates` / `publish-crates`) | `gh-wait-schema`, `gh-wait-domain`, `gh-wait-adapters`, `gh-wait`, `gh-wait-view` | Credentialless `verify-crates` runs when `dry_run == true`; live `publish-crates` requires `dry_run == false`, `refs/tags/v*`, `environment: release`, and authenticates via `rust-lang/crates-io-auth-action` OIDC Trusted Publishing (`id-token: write`), falling back to `secrets.CARGO_REGISTRY_TOKEN` only when set for initial crate creation. |
-| 3 | GitHub Release (`verify-release` / `publish-release`) | Verified platform archives (`*.tar.gz`), `gh extension install flyingrobots/gh-wait` binaries (`gh-wait-{linux-amd64,darwin-arm64,darwin-amd64}`), and `SHA256SUMS.txt` | Credentialless `verify-release` checks checksums when `dry_run == true`; live `publish-release` requires `dry_run == false`, `refs/tags/v*`, `environment: release`, and runs after `publish-crates` succeeds. |
+| 1 | `verify-version` | Validates `Cargo.toml`, `Cargo.lock`, `spec/gh-wait-cli.graphql`, `package.json`, and `refs/tags/v*` match | Runs on every `v*` tag push and `workflow_dispatch`. |
+| 2 | `build-binaries` | `x86_64-unknown-linux-gnu` (`ubuntu-latest`), `aarch64-apple-darwin` (`macos-15`), `x86_64-apple-darwin` (`macos-15`) built with `cargo build --release --locked`, `--remap-path-prefix`, symbol stripping, `*.tar.gz` archives, raw `gh` CLI extension binaries (`gh-wait-linux-amd64`, `gh-wait-darwin-arm64`, `gh-wait-darwin-amd64`), and per-target SHA-256 digests | Always runs in both dry-run and live tag runs. |
+| 3 | `verify-release` | Downloads all platform artifacts, concatenates `SHA256SUMS.txt`, and runs `sha256sum -c SHA256SUMS.txt` | Runs read-only when `dry_run == true`. |
+| 4 | `publish-release` | Verifies `SHA256SUMS.txt` and runs `gh release create` with all three `*.tar.gz` archives, all three `gh-wait-<os>-<arch>` extension binaries, and `SHA256SUMS.txt` | Runs only when `dry_run == false`, `github.ref_type == 'tag'`, `startsWith(github.ref, 'refs/tags/v')`, and `environment: release` approves. |
 
-_Table 2. Release cohorts, authentication mode, and strict intra-channel publish order. Every live upload remains blocked while `dry_run` is `true`._
+_Table 2. GitHub Release workflow stages and published assets. Zero external registry tokens or third-party credentials are required._
 
-Run a `workflow_dispatch` dry run before pushing any release tag to confirm all binary targets, crate packaging, and archive checksums pass end to end.
+Run a `workflow_dispatch` dry run (`dry_run: true`) before pushing any release tag to confirm every binary target and SHA-256 checksum passes end to end.
 
-### Initial crates.io Trusted Publishing bootstrap
+## Cutting a release and forward recovery
 
-`crates.io` requires each crate name to exist in the registry before a Trusted Publisher rule can be attached in crate settings. Complete this one-time sequence for a brand-new workspace:
+Recover from any post-tag defect by shipping a new lock-step patch tag rather than mutating an already-published tag or release archive.
 
-1. Publish the initial cohort once with `cargo publish` (either locally or using a temporary `CARGO_REGISTRY_TOKEN` secret in the `release` GitHub Environment).
-2. On `crates.io`, open **Settings -> Trusted Publishing** for each of the five crates (`gh-wait-schema`, `gh-wait-domain`, `gh-wait-adapters`, `gh-wait`, `gh-wait-view`) and add GitHub Actions with owner `flyingrobots`, repository `gh-wait`, workflow `publish.yml`, and environment `release`.
-3. Remove the temporary `CARGO_REGISTRY_TOKEN` secret so every subsequent tag release mints a short-lived OIDC token automatically and revokes it at job exit.
-
-Once configured, no long-lived `crates.io` credentials are stored in GitHub Actions.
-
-## Partial-release recovery and rollback
-
-`crates.io` treats published `(crate, version)` tuples as immutable; re-running a failed release at the same version collides with already-published crates. Recover by publishing a complete lock-step successor version rather than retrying the broken version.
-
-1. Fix the root cause on `main` without attempting to overwrite already-published artifacts.
+1. Fix the root cause on `main` and confirm all CI checks pass.
 2. Bump every manifest in lock-step and regenerate Wesley CLI artifacts using the runnable commands in Listing 1.
 
 ```sh
@@ -66,22 +58,18 @@ bun run generate
 bun run versions:check
 ```
 
-_Listing 1. Runnable lock-step version bump, CLI schema regeneration, and verification for forward recovery. `versions:check` exits non-zero if any manifest drifts._
+_Listing 1. Runnable lock-step version bump, CLI schema regeneration, and verification. `versions:check` exits non-zero if any manifest drifts._
 
-3. Verify CI is green, run `workflow_dispatch` with `dry_run: true`, then tag and push `v${NEXT_VERSION}` to publish the complete ordered successor cohort.
-
-> [!WARNING]
-> Yanking on `crates.io` mutates public registry metadata for the specified crate version and cannot delete already-downloaded archives. Requires crate owner permissions on `crates.io`. Run `cargo yank` only for crates that actually landed in the incomplete cohort, verify target crate names first, and confirm the successor version is live before yanking.
-
-4. Yank only the crates that landed in the incomplete cohort using the illustrative command in Listing 2, and note the superseded version in the GitHub Release notes.
+3. Merge the version bump pull request to `main`, run `workflow_dispatch` with `dry_run: true`, and confirm `verify-release` succeeds.
+4. Create and push the annotated tag `v${NEXT_VERSION}` on `main` using the illustrative commands in Listing 2, then approve the `release` GitHub Environment gate if required reviewers are configured.
 
 ```sh
-BAD_VERSION="0.2.0"
-CRATE_NAME="${CRATE_NAME:?set CRATE_NAME to the published crate name, e.g. gh-wait-schema}"
+NEXT_VERSION="${NEXT_VERSION:?set NEXT_VERSION to the release semver, e.g. 0.2.1}"
 
-cargo yank --version "$BAD_VERSION" "$CRATE_NAME"
+git tag -a "v${NEXT_VERSION}" -m "Release v${NEXT_VERSION}"
+git push origin "v${NEXT_VERSION}"
 ```
 
-_Listing 2. Illustrative yank command for a partial release. Substitute only the crates that succeeded in the incomplete run._
+_Listing 2. Illustrative annotated tag creation and push to trigger live GitHub Release publication. Never force-push or overwrite a published release tag._
 
-For a post-publish defect, apply the same forward-patch procedure: ship `v0.2.1` across all five crates and GitHub Releases, then yank the defective `0.2.0` crates.
+Once `publish-release` finishes, verify both `gh extension upgrade gh-wait` and the published `SHA256SUMS.txt` on the GitHub Releases page.

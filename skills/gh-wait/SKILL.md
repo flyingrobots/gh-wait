@@ -9,24 +9,24 @@ description: Wait on a GitHub pull request's CI checks or bot review with gh-wai
 
 ## Before the first wait
 
-Run `command -v gh-wait` to verify installation. If it prints nothing, install the standalone Rust binaries from a local checkout with Rust/Cargo and Git available using the runnable commands in Listing 1.
+Run `command -v gh-wait` (or `gh wait --version`) to see which variant is installed. If neither is available, install the prebuilt GitHub CLI extension with zero Rust toolchain using the runnable command in Listing 1.
+
+```sh
+gh extension install flyingrobots/gh-wait
+```
+
+_Listing 1. Runnable GitHub CLI extension installation (`gh wait ...`). Upgrade with `gh extension upgrade gh-wait`._
+
+Alternatively, build standalone `gh-wait` and `gh-wait-view` binaries from a checkout with Rust/Cargo and Git available using the runnable commands in Listing 2.
 
 ```sh
 git clone https://github.com/flyingrobots/gh-wait.git
 cd gh-wait && ./install.sh
 ```
 
-_Listing 1. Runnable source installation of standalone `gh-wait` and `gh-wait-view` binaries. The installer builds into `~/.gh-wait/bin` and symlinks into `~/.local/bin`._
+_Listing 2. Runnable source installation of standalone `gh-wait` and `gh-wait-view` binaries. The installer builds into `~/.gh-wait/bin` and symlinks into `~/.local/bin`._
 
-Alternatively, install the standalone binary directly from `crates.io` using the runnable command in Listing 2.
-
-```sh
-cargo install gh-wait
-```
-
-_Listing 2. Runnable Cargo installation of `gh-wait`. Confirm `~/.cargo/bin` or `~/.local/bin` is on `PATH`._
-
-Before running a live wait, confirm `gh auth status` succeeds with read access and `gh event listen --help` works (it is a preview command of the GitHub CLI).
+When only the GitHub CLI extension is installed (`gh-wait` is not on `PATH`), substitute `gh wait` for `gh-wait` in every wait command below (for example, `gh wait checks ...` and `gh wait review ...`). Before running a live wait, confirm `gh auth status` succeeds with read access and `gh event listen --help` works (it is a preview command of the GitHub CLI).
 
 ## Pin the commit
 
@@ -57,7 +57,7 @@ gh-wait checks "$PR_URL" --head "$HEAD_SHA" \
 
 _Listing 4. Illustrative commit-pinned check wait with `--expect` coverage. Unreported expected checks stay pending so fast bot checks cannot close the wait early._
 
-Name every check that must pass with one `--expect` each. Right after a push GitHub may report only a fast check, such as a review bot that skips at once, before CI workflows register theirs; without `--expect`, `gh-wait` decides on that partial set (`no_success` when the lone check skipped, or `passed` when it succeeded). Names match the check-run name or status context exactly, including case; find them from `gh pr checks`, job `name:` fields in `.github/workflows/`, or branch protection. A misspelled name never reports and ends in `timeout`.
+Name every check that must pass with one `--expect` each. Right after a push GitHub may report only a fast check, such as a review bot that skips at once, before CI workflows register theirs; without `--expect`, `gh-wait` holds a bounded 30-second registration grace window when only `SKIPPED` or `NEUTRAL` checks report, while a fast passing check still ends the wait immediately as `passed`. Names match the check-run name or status context exactly, including case; find them from `gh pr checks`, job `name:` fields in `.github/workflows/`, or branch protection. A misspelled name never reports and ends in `timeout`.
 
 ## Wait for a review
 

@@ -127,6 +127,30 @@ describe("Cargo workspace lock-step versioning", () => {
     }
   });
 
+  test("checkLockstep and setLockstep handle quoted parentheses in @cliTool arguments regardless of order", () => {
+    for (const directive of [
+      `@cliTool(name: "gh-wait", intent: "Wait (checks) \\"quoted\\"", version: "0.2.0")`,
+      `@cliTool(name: "gh-wait", version: "0.2.0", intent: "Wait (checks) \\"quoted\\"")`,
+    ]) {
+      const dir = copyWorkspaceManifests();
+      try {
+        const sdlPath = join(dir, CLI_SDL);
+        writeFileSync(
+          sdlPath,
+          `schema ${directive} { query: Query }\n`,
+          "utf8",
+        );
+        expect(checkLockstep(dir)).toEqual([]);
+
+        setLockstep(dir, "0.9.0");
+        expect(checkLockstep(dir)).toEqual([]);
+        expect(readFileSync(sdlPath, "utf8")).toContain('version: "0.9.0"');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
   test("root dev package.json stays private", () => {
     const rootPkg = JSON.parse(
       readFileSync(join(ROOT, "package.json"), "utf8"),

@@ -21,7 +21,94 @@ export const CARGO_INTERNAL_DEPS = [
 ] as const;
 
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
-const CLI_TOOL_VERSION_RE = /(@cliTool\s*\([^)]*\bversion\s*:\s*")([^"]*)(")/s;
+
+function findCliToolVersionSpan(
+  content: string,
+): { start: number; end: number; value: string } | undefined {
+  const dirMatch = /@cliTool\s*\(/.exec(content);
+  if (!dirMatch) return undefined;
+  let i = dirMatch.index + dirMatch[0].length;
+  let depth = 1;
+  let inString = false;
+  let escaped = false;
+  let blockEnd = -1;
+  while (i < content.length) {
+    const ch = content[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+    } else if (ch === "#") {
+      while (i < content.length && content[i] !== "\n") i += 1;
+    } else if (ch === '"') {
+      inString = true;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        blockEnd = i;
+        break;
+      }
+    }
+    i += 1;
+  }
+  if (blockEnd === -1) return undefined;
+
+  const argsStart = dirMatch.index + dirMatch[0].length;
+  let pos = argsStart;
+  while (pos < blockEnd) {
+    const ch = content[pos]!;
+    if (ch === '"') {
+      pos += 1;
+      let esc = false;
+      while (pos < blockEnd) {
+        const c = content[pos]!;
+        if (esc) esc = false;
+        else if (c === "\\") esc = true;
+        else if (c === '"') {
+          pos += 1;
+          break;
+        }
+        pos += 1;
+      }
+      continue;
+    }
+    if (ch === "#") {
+      while (pos < blockEnd && content[pos] !== "\n") pos += 1;
+      continue;
+    }
+    const verMatch = /^version\s*:\s*"/.exec(content.slice(pos, blockEnd));
+    if (
+      verMatch &&
+      (pos === argsStart || !/[A-Za-z0-9_]/.test(content[pos - 1]!))
+    ) {
+      const valueStart = pos + verMatch[0].length;
+      let valueEnd = valueStart;
+      let esc = false;
+      while (valueEnd < blockEnd) {
+        const c = content[valueEnd]!;
+        if (esc) esc = false;
+        else if (c === "\\") esc = true;
+        else if (c === '"') {
+          return {
+            start: valueStart,
+            end: valueEnd,
+            value: content.slice(valueStart, valueEnd),
+          };
+        }
+        valueEnd += 1;
+      }
+      return undefined;
+    }
+    pos += 1;
+  }
+  return undefined;
+}
 
 export interface VersionProblem {
   path: string;
@@ -186,8 +273,7 @@ function readCliSdlVersion(root: string): string | undefined {
   if (!existsSync(sdlPath)) {
     return undefined;
   }
-  const match = readFileSync(sdlPath, "utf8").match(CLI_TOOL_VERSION_RE);
-  return match?.[2];
+  return findCliToolVersionSpan(readFileSync(sdlPath, "utf8"))?.value;
 }
 
 function updateCliSdlVersion(root: string, version: string): boolean {
@@ -196,12 +282,13 @@ function updateCliSdlVersion(root: string, version: string): boolean {
     return false;
   }
   const content = readFileSync(sdlPath, "utf8");
-  if (!CLI_TOOL_VERSION_RE.test(content)) {
+  const span = findCliToolVersionSpan(content);
+  if (!span) {
     throw new Error(`could not find @cliTool version in ${CLI_SDL}`);
   }
   writeFileSync(
     sdlPath,
-    content.replace(CLI_TOOL_VERSION_RE, `$1${version}$3`),
+    `${content.slice(0, span.start)}${version}${content.slice(span.end)}`,
     "utf8",
   );
   return true;

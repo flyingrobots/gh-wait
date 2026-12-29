@@ -347,11 +347,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Node 22 for npm publish
+      - name: Install Node 24 (npm >= 11.5.1) for OIDC trusted publishing
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "22"
-          registry-url: "https://registry.npmjs.org"
+          node-version: "24"
 
       - name: Build and verify npm tarballs inside Wesley Docker image
         run: |
@@ -367,17 +366,17 @@ jobs:
             .
           ls -la dist-tarballs
 
-      - name: Publish tarballs in lock-step dependency order
+      - name: Publish tarballs via npm OIDC in lock-step dependency order
         env:
           VERSION: ${{ needs.verify-version.outputs.version }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          npm --version
           version="${VERSION}"
           for pkg in \
             "flyingrobots-gh-wait-schema-${version}.tgz" \
             "flyingrobots-gh-wait-${version}.tgz" \
             "flyingrobots-gh-wait-view-${version}.tgz"; do
-            npm publish "dist-tarballs/${pkg}" --provenance --access public
+            npm publish "./dist-tarballs/${pkg}" --provenance --access public
           done
 
   publish-jsr:

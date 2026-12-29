@@ -230,8 +230,19 @@ describe("unified CI and multi-registry release readiness (#22, #56)", () => {
       .filter(Boolean);
     expect(cratesList).toEqual([...CRATES_ORDER]);
 
-    // npm publish order with provenance
+    // npm publish order with OIDC trusted publishing and provenance (no static NPM_TOKEN)
     expect(workflow).toContain("--provenance --access public");
+    expect(workflow).toContain('npm publish "./dist-tarballs/${pkg}"');
+    expect(workflow).not.toContain('npm publish "dist-tarballs/${pkg}"');
+    const npmSection = workflow.slice(
+      workflow.indexOf("publish-npm:"),
+      workflow.indexOf("publish-jsr:"),
+    );
+    expect(npmSection).toContain('node-version: "24"');
+    expect(npmSection).toContain("id-token: write");
+    expect(npmSection).not.toContain("NPM_TOKEN");
+    expect(npmSection).not.toContain("NODE_AUTH_TOKEN");
+    expect(npmSection).not.toContain("registry-url:");
     const schemaIdx = workflow.indexOf(
       "flyingrobots-gh-wait-schema-${version}.tgz",
     );
